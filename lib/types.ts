@@ -9,6 +9,7 @@ export interface Person {
   active: boolean;
   drinkTier: DrinkTier;
   note?: string;
+  isPaid?: boolean; // <-- เพิ่มฟิลด์นี้เพื่อเก็บสถานะว่าโอนเงินให้เจ้าของบิลหรือยัง
 }
 
 export interface Item {
