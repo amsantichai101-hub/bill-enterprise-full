@@ -44,6 +44,7 @@ export async function getBillDetail(id: string) {
     active: p.is_active ?? true,
     drinkTier: p.drink_tier || 'mid',
     note: p.note || '',
+    isPaid: p.is_paid ?? false, // [NEW] ดึงสถานะการจ่ายเงินจาก Database
   }));
 
   const personDbIdToLegacyId = Object.fromEntries(
@@ -160,12 +161,13 @@ export async function saveBill(state: BillState) {
   // 3. จัดการข้อมูลคน (People) - ทำเฉพาะเมื่อมีคน
   let peopleMap: Record<string, any> = {};
   if (state.people && state.people.length > 0) {
-    const peopleRows = state.people.map((p) => ({
+    const peopleRows = state.people.map((p: any) => ({
       legacy_id: p.id,
       bill_id: billId,
       name: p.name || 'Unnamed',
       drink_tier: p.drinkTier || 'mid',
       is_active: p.active ?? true,
+      is_paid: p.isPaid ?? false, // [NEW] บันทึกสถานะการจ่ายเงินลง Database
       note: p.note || null,
     }));
 

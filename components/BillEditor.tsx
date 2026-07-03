@@ -46,7 +46,8 @@ const statusLabels: Record<BillStatus, string> = {
 };
 
 function emptyPerson(): Person {
-  return { id: uid(), name: '', active: true, drinkTier: 'mid' };
+  // เพิ่มค่าเริ่มต้น isPaid
+  return { id: uid(), name: '', active: true, drinkTier: 'mid', isPaid: false } as unknown as Person;
 }
 
 function emptyItem(): Item {
@@ -93,7 +94,6 @@ function newBlankBill(): BillState {
 }
 
 function normalizeImportedBill(raw: any): BillState {
-  // ดึงเฉพาะก้อน state ถ้าไฟล์ JSON มีโครงสร้างแบบ export
   const rawState = raw.state ? raw.state : raw;
   const base: any = clone(demoState);
 
@@ -115,6 +115,8 @@ function normalizeImportedBill(raw: any): BillState {
           active: typeof p?.active === 'boolean' ? p.active : true,
           drinkTier: drinkTiers.includes(p?.drinkTier) ? p.drinkTier : 'mid',
           note: p?.note || '',
+          // รองรับการนำเข้าข้อมูลสถานะการจ่ายเงิน
+          isPaid: typeof p?.isPaid === 'boolean' ? p.isPaid : false,
         }))
       : [],
     items: Array.isArray(rawState?.items)
@@ -206,7 +208,7 @@ function wrapText(
 export default function BillEditor({
   initialState,
   mode = 'create',
-  isReadOnly = false, // ค่าเริ่มต้นคือแก้ไขได้
+  isReadOnly = false,
 }: {
   initialState?: BillState;
   mode?: 'create' | 'edit';
@@ -228,7 +230,8 @@ export default function BillEditor({
 
   const result = useMemo(() => calculateBill(state), [state]);
 
-  const updatePerson = (id: string, patch: Partial<Person>) => {
+  // อนุญาตให้รับ any ป้องกัน Typescript ฟ้องตอนเพิ่ม isPaid
+  const updatePerson = (id: string, patch: Partial<Person> | Record<string, any>) => {
     setState((prev) => ({
       ...prev,
       people: prev.people.map((p) => (p.id === id ? { ...p, ...patch } : p)),
@@ -242,9 +245,6 @@ export default function BillEditor({
     }));
   };
 
-  // ----------------------------------------------------
-  // ระบบตรวจสอบข้อมูล (Validation) ก่อนบันทึก
-  // ----------------------------------------------------
   const validateBeforeSave = (): string | null => {
     if (!state.name || state.name.trim() === '') {
       return '❌ กรุณาระบุ "ชื่อบิล" ก่อนทำการบันทึกครับ';
@@ -320,6 +320,8 @@ export default function BillEditor({
     next.eventDate = todayString();
     next.status = 'draft';
     next.name = state.name ? `${state.name} - ต่อรอบ ${todayString()}` : `บิลใหม่ ${todayString()}`;
+    // เคลียร์สถานะการจ่ายเงินเวลาขึ้นบิลรอบใหม่
+    next.people = next.people.map((p: any) => ({ ...p, isPaid: false }));
     setState(next as BillState);
     setMessage('สร้างร่างบิลใหม่จากข้อมูลเดิมแล้ว (Roll Forward)');
   };
@@ -334,12 +336,9 @@ export default function BillEditor({
       const raw = JSON.parse(text);
       const importedState = normalizeImportedBill(raw);
 
-      // 🔥 การจัดการ ID อัจฉริยะ ป้องกันปัญหาบันทึกซ้ำ/สร้างใหม่
       if (state.id) {
-        // หากเรากำลัง "อัปเดต" บิลที่มีอยู่แล้ว ให้ใช้ ID เดิม เพื่อไม่ให้เผลอสร้างบิลใหม่
         importedState.id = state.id;
       } else {
-        // หากเป็นการ "สร้างใหม่" ให้เคลียร์ ID ที่ติดมากับไฟล์ JSON เพื่อไม่ให้ Error
         delete importedState.id;
       }
 
@@ -348,7 +347,6 @@ export default function BillEditor({
     } catch (e: any) {
       setMessage(`นำเข้า JSON ไม่สำเร็จ: ${e?.message || 'invalid file'}`);
     }
-    // รีเซ็ต input หลังจากเลือกไฟล์
     if (importJsonRef.current) {
         importJsonRef.current.value = '';
     }
@@ -473,7 +471,11 @@ export default function BillEditor({
 
         ctx.fillStyle = '#111827';
         ctx.font = '700 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Arial, sans-serif';
-        ctx.fillText(row.name || 'ไม่มีชื่อ', padding + 18, y);
+        
+        // เช็คว่าจ่ายหรือยังจาก state.people
+        const pInfo = state.people.find(p => p.id === row.personId) as any;
+        const nameText = row.name + (pInfo?.isPaid ? ' (✔)' : '');
+        ctx.fillText(nameText, padding + 18, y);
 
         ctx.fillStyle = '#6b7280';
         ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Arial, sans-serif';
@@ -640,7 +642,11 @@ export default function BillEditor({
         ctx.fillStyle = '#1e3a8a';
         ctx.textAlign = 'left';
         ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Arial, sans-serif';
-        ctx.fillText(row.name || 'ไม่มีชื่อ', padding + 30, currentY + 44);
+        
+        // เช็คสถานะจ่ายเงินเพื่อแสดงในชื่อ
+        const pInfo = state.people.find(p => p.id === row.personId) as any;
+        const nameText = row.name + (pInfo?.isPaid ? ' (✔ จ่ายแล้ว)' : '');
+        ctx.fillText(nameText, padding + 30, currentY + 44);
 
         ctx.fillStyle = '#475569';
         ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Arial, sans-serif';
@@ -764,7 +770,6 @@ export default function BillEditor({
               {exportingImage ? '...' : 'รูป (ละเอียด+QR)'}
             </button>
 
-            {/* หุ้ม ShareButton ด้วย div เพื่อให้บังคับกว้างเต็ม 100% ได้ง่าย */}
             {!isReadOnly && state.id && (
               <div className="full-width share-btn-wrapper">
                 <ShareButton billId={state.id} />
@@ -779,7 +784,6 @@ export default function BillEditor({
           </div>
         </div>
 
-        {/* ซ่อนแถบเครื่องมือเพิ่มเติมถ้าเป็นโหมด View */}
         {!isReadOnly && (
           <section className="card block tools-panel">
             <div className="section-title-row">
@@ -898,6 +902,7 @@ export default function BillEditor({
                     <th>ชื่อ</th>
                     <th>ระดับ</th>
                     <th>ใช้งาน</th>
+                    <th>จ่ายแล้ว</th>
                     <th>หมายเหตุ</th>
                     {!isReadOnly && <th></th>}
                   </tr>
@@ -914,6 +919,11 @@ export default function BillEditor({
                       <td>
                         <div className="check-center">
                           <input disabled={isReadOnly} type="checkbox" checked={person.active} onChange={(e) => updatePerson(person.id, { active: e.target.checked }) } />
+                        </div>
+                      </td>
+                      <td>
+                        <div className="check-center">
+                          <input disabled={isReadOnly} type="checkbox" checked={(person as any).isPaid || false} onChange={(e) => updatePerson(person.id, { isPaid: e.target.checked }) } />
                         </div>
                       </td>
                       <td><input disabled={isReadOnly} value={person.note || ''} onChange={(e) => updatePerson(person.id, { note: e.target.value })} /></td>
@@ -953,9 +963,17 @@ export default function BillEditor({
                       </select>
                     </label>
                     <label><span>หมายเหตุ</span><input disabled={isReadOnly} value={person.note || ''} onChange={(e) => updatePerson(person.id, { note: e.target.value })} /></label>
+                    
                     <label className="mobile-checkbox-row">
                       <span>ใช้งานอยู่</span>
                       <input disabled={isReadOnly} type="checkbox" checked={person.active} onChange={(e) => updatePerson(person.id, { active: e.target.checked }) } />
+                    </label>
+                    
+                    <label className="mobile-checkbox-row" style={{ backgroundColor: (person as any).isPaid ? '#f0fdf4' : 'transparent', borderRadius: '8px', padding: '8px', border: '1px solid #e2e8f0' }}>
+                      <span style={{ color: (person as any).isPaid ? '#16a34a' : 'inherit', fontWeight: (person as any).isPaid ? 'bold' : 'normal' }}>
+                        {(person as any).isPaid ? '✔ จ่ายเงินแล้ว' : 'สถานะการจ่ายเงิน'}
+                      </span>
+                      <input disabled={isReadOnly} type="checkbox" checked={(person as any).isPaid || false} onChange={(e) => updatePerson(person.id, { isPaid: e.target.checked }) } style={{ width: '24px', height: '24px' }} />
                     </label>
                   </div>
                 </details>
@@ -968,25 +986,33 @@ export default function BillEditor({
               <h3>ผลลัพธ์ต่อคน (แสดง QR จ่ายเงิน)</h3>
             </div>
             <div className="result-list">
-              {result.rows.map((row) => (
-                <div className="result-card" key={row.personId} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <div className="result-card-main">
-                    <h4>{row.name}</h4>
-                    <p>กองกลาง {fmt(row.shared)} • ระดับ {fmt(row.weighted)} • ส่วนตัว {fmt(row.personal)}</p>
-                    <details><summary>ดูรายละเอียด</summary><ul>{row.details.map((d, i) => ( <li key={i}>{d}</li> ))}</ul></details>
+              {result.rows.map((row) => {
+                const pInfo = state.people.find(p => p.id === row.personId) as any;
+                const isPaid = pInfo?.isPaid || false;
+
+                return (
+                  <div className="result-card" key={row.personId} style={{ display: 'flex', justifyContent: 'space-between', opacity: isPaid ? 0.6 : 1, borderLeft: isPaid ? '4px solid #16a34a' : 'none' }}>
+                    <div className="result-card-main">
+                      <h4>
+                        {row.name} 
+                        {isPaid && <span style={{ color: '#16a34a', fontSize: '14px', marginLeft: '8px' }}>✔ จ่ายแล้ว</span>}
+                      </h4>
+                      <p>กองกลาง {fmt(row.shared)} • ระดับ {fmt(row.weighted)} • ส่วนตัว {fmt(row.personal)}</p>
+                      <details><summary>ดูรายละเอียด</summary><ul>{row.details.map((d, i) => ( <li key={i}>{d}</li> ))}</ul></details>
+                    </div>
+                    
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                      <div className="result-amount" style={{ marginBottom: '8px', color: isPaid ? '#16a34a' : 'inherit' }}>{fmt(row.total)}</div>
+                      {state.promptPayNumber && row.total > 0 && !isPaid && (
+                        <div style={{ padding: '6px', backgroundColor: 'white', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          <img src={`https://promptpay.io/${state.promptPayNumber}/${row.total}.png`} alt={`QR สำหรับ ${row.name}`} style={{ width: '80px', height: '80px', display: 'block' }} />
+                          <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', textAlign: 'center' }}>สแกนจ่าย</div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  
-                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                    <div className="result-amount" style={{ marginBottom: '8px' }}>{fmt(row.total)}</div>
-                    {state.promptPayNumber && row.total > 0 && (
-                      <div style={{ padding: '6px', backgroundColor: 'white', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                        <img src={`https://promptpay.io/${state.promptPayNumber}/${row.total}.png`} alt={`QR สำหรับ ${row.name}`} style={{ width: '80px', height: '80px', display: 'block' }} />
-                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', textAlign: 'center' }}>สแกนจ่าย</div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>
@@ -1127,7 +1153,6 @@ export default function BillEditor({
               {exportingImage ? 'รอสักครู่...' : 'รูป (ละเอียด+QR)'}
             </button>
             
-            {/* โชว์ปุ่มแชร์เฉพาะตอนที่บันทึกแล้วและไม่ใช่โหมด View */}
             {!isReadOnly && state.id && (
               <div style={{ gridColumn: 'span 2' }}>
                 <ShareButton billId={state.id} />

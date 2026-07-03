@@ -54,4 +54,5 @@ export interface PersonBreakdown {
   personal: number;
   total: number;
   details: string[];
+  isPaid?: boolean;
 }
