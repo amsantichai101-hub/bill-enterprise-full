@@ -1144,28 +1144,66 @@ export default function BillEditor({
           </div>
         </section>
 
-        <div className="mobile-sticky-actions">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', width: '100%' }}>
-            <button className="btn secondary" type="button" onClick={onExportSummaryImage} disabled={exportingImage} style={{ padding: '10px 4px', fontSize: '14px' }}>
-              {exportingImage ? 'รอสักครู่...' : 'รูป (สรุป)'}
-            </button>
-            <button className="btn secondary" type="button" onClick={onExportDetailedImage} disabled={exportingImage} style={{ padding: '10px 4px', fontSize: '14px' }}>
-              {exportingImage ? 'รอสักครู่...' : 'รูป (ละเอียด+QR)'}
-            </button>
+{/* =========================================
+            Fixed Bottom Bar สำหรับมือถือโดยเฉพาะ
+            ========================================= */}
+        <div className="mobile-only">
+          {/* Spacer ดันเนื้อหาด้านล่างสุดไม่ให้ถูกแถบ Fixed บัง */}
+          <div style={{ height: '90px' }}></div>
+          
+          <div style={{ 
+            position: 'fixed', 
+            bottom: 0, 
+            left: 0, 
+            right: 0, 
+            padding: '12px 16px', 
+            background: 'rgba(255, 255, 255, 0.85)', 
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)', // สำหรับ Safari
+            borderTop: '1px solid #e2e8f0', 
+            zIndex: 100,
+            display: 'flex',
+            alignItems: 'stretch',
+            gap: '12px',
+            boxShadow: '0 -4px 16px rgba(0, 0, 0, 0.05)',
+            // รองรับขอบล่างของหน้าจอมือถือสมัยใหม่ (iPhone Home Indicator)
+            paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' 
+          }}>
             
+            {/* 1. ปุ่มแชร์/คัดลอกลิ้งก์ (แสดงเฉพาะตอนแก้ไขบิล) */}
             {!isReadOnly && state.id && (
-              <div style={{ gridColumn: 'span 2' }}>
-                <ShareButton billId={state.id} />
+              <div style={{ flex: '0 0 35%' }}>
+                {/* บังคับให้ ShareButton ข้างในขยายเต็มพื้นที่ */}
+                <div style={{ display: 'block', width: '100%', height: '100%' }}>
+                  <ShareButton billId={state.id} />
+                </div>
               </div>
             )}
             
+            {/* 2. ปุ่มบันทึก/อัปเดต (ขยายเต็มพื้นที่ที่เหลือ) */}
             {!isReadOnly && (
-              <button className="btn primary" type="button" onClick={onSave} disabled={saving} style={{ gridColumn: 'span 2' }}>
+              <button 
+                className="btn primary" 
+                type="button" 
+                onClick={onSave} 
+                disabled={saving} 
+                style={{ 
+                  flex: 1, 
+                  margin: 0, 
+                  height: '48px', // ความสูงปุ่มมาตรฐานบนมือถือ
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '16px',
+                  fontWeight: '600'
+                }}
+              >
                 {saving ? 'กำลังบันทึก...' : mode === 'create' ? 'บันทึกบิล' : 'อัปเดตบิล'}
               </button>
             )}
           </div>
         </div>
+        {/* ========================================= */}
       </div>
     </div>
   );
