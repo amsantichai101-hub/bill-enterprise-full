@@ -120,25 +120,28 @@ export async function getBillDetail(id: string) {
 }
 
 export async function saveBill(state: BillState) {
+  // 1. เตรียมข้อมูลบิล
   const billPayload = {
-    name: state.name,
+    name: state.name || 'Untitled Bill',
     event_date: state.eventDate || new Date().toISOString().slice(0, 10),
     owner_name: state.ownerName || null,
     status: state.status || 'draft',
     promptpay_number: state.promptPayNumber || null,
-    data: state,
+    data: state, 
   };
 
   let billId = state.id;
 
+  // 2. Insert หรือ Update บิลหลัก
   if (billId) {
     const { error } = await supabase
       .from('bills')
       .update(billPayload)
       .eq('id', billId);
 
-    if (error) throw error;
+    if (error) throw new Error(`[Update Bill] ${error.message || JSON.stringify(error)}`);
 
+    // ล้างข้อมูลความสัมพันธ์เก่าทิ้งทั้งหมดก่อนสร้างใหม่
     await supabase.from('bill_item_participants').delete().eq('bill_id', billId);
     await supabase.from('bill_items').delete().eq('bill_id', billId);
     await supabase.from('bill_people').delete().eq('bill_id', billId);
@@ -149,70 +152,84 @@ export async function saveBill(state: BillState) {
       .select('id')
       .single();
 
-    if (error) throw error;
+    if (error) throw new Error(`[Insert Bill] ${error.message || JSON.stringify(error)}`);
+    if (!data) throw new Error('[Insert Bill] No ID returned from database');
     billId = data.id;
   }
 
-  const peopleRows = state.people.map((p) => ({
-    legacy_id: p.id,
-    bill_id: billId,
-    name: p.name,
-    drink_tier: p.drinkTier,
-    is_active: p.active,
-    note: p.note || null,
-  }));
+  // 3. จัดการข้อมูลคน (People) - ทำเฉพาะเมื่อมีคน
+  let peopleMap: Record<string, any> = {};
+  if (state.people && state.people.length > 0) {
+    const peopleRows = state.people.map((p) => ({
+      legacy_id: p.id,
+      bill_id: billId,
+      name: p.name || 'Unnamed',
+      drink_tier: p.drinkTier || 'mid',
+      is_active: p.active ?? true,
+      note: p.note || null,
+    }));
 
-  const { data: insertedPeople, error: peopleError } = await supabase
-    .from('bill_people')
-    .insert(peopleRows)
-    .select('id, legacy_id');
+    const { data: insertedPeople, error: peopleError } = await supabase
+      .from('bill_people')
+      .insert(peopleRows)
+      .select('id, legacy_id');
 
-  if (peopleError) throw peopleError;
+    if (peopleError) throw new Error(`[Insert People] ${peopleError.message || JSON.stringify(peopleError)}`);
 
-  const peopleMap = Object.fromEntries(
-    (insertedPeople || []).map((p: any) => [p.legacy_id, p.id])
-  );
+    peopleMap = Object.fromEntries(
+      (insertedPeople || []).map((p: any) => [p.legacy_id, p.id])
+    );
+  }
 
-  const itemRows = state.items.map((item) => ({
-    legacy_id: item.id,
-    bill_id: billId,
-    name: item.name,
-    category: item.category,
-    qty: item.qty,
-    unit_price: item.unitPrice,
-    discount_percent: item.discountPercent,
-    split_mode: item.splitMode,
-    owner_person_id: item.ownerId ? peopleMap[item.ownerId] ?? null : null,
-    note: item.note || null,
-  }));
+  // 4. จัดการข้อมูลรายการบิล (Items) - ทำเฉพาะเมื่อมีรายการ
+  let itemMap: Record<string, any> = {};
+  if (state.items && state.items.length > 0) {
+    const itemRows = state.items.map((item) => ({
+      legacy_id: item.id,
+      bill_id: billId,
+      name: item.name || 'Unnamed Item',
+      category: item.category || 'food',
+      qty: item.qty || 1,
+      unit_price: item.unitPrice || 0,
+      discount_percent: item.discountPercent || 0,
+      split_mode: item.splitMode || 'all',
+      owner_person_id: item.ownerId ? peopleMap[item.ownerId] ?? null : null,
+      note: item.note || null,
+    }));
 
-  const { data: insertedItems, error: itemError } = await supabase
-    .from('bill_items')
-    .insert(itemRows)
-    .select('id, legacy_id');
+    const { data: insertedItems, error: itemError } = await supabase
+      .from('bill_items')
+      .insert(itemRows)
+      .select('id, legacy_id');
 
-  if (itemError) throw itemError;
+    if (itemError) throw new Error(`[Insert Items] ${itemError.message || JSON.stringify(itemError)}`);
 
-  const itemMap = Object.fromEntries(
-    (insertedItems || []).map((i: any) => [i.legacy_id, i.id])
-  );
+    itemMap = Object.fromEntries(
+      (insertedItems || []).map((i: any) => [i.legacy_id, i.id])
+    );
+  }
 
-  const participantRows = state.items
-    .flatMap((item) =>
-      (item.participantIds || []).map((personId) => ({
-        bill_id: billId,
-        item_id: itemMap[item.id],
-        person_id: peopleMap[personId],
-      }))
-    )
-    .filter((x) => x.item_id && x.person_id);
+  // 5. จัดการความสัมพันธ์คนกับรายการ (Participants)
+  if (state.items && state.items.length > 0) {
+    const participantRows = state.items
+      .flatMap((item) =>
+        (item.participantIds || []).map((personId) => ({
+          bill_id: billId,
+          item_id: itemMap[item.id],
+          person_id: peopleMap[personId],
+        }))
+      )
+      // กรองเอาเฉพาะข้อมูลที่มี id ตรงกันจริงๆ เพื่อป้องกัน Foreign Key Error
+      .filter((x) => x.item_id != null && x.person_id != null);
 
-  if (participantRows.length > 0) {
-    const { error: partError } = await supabase
-      .from('bill_item_participants')
-      .insert(participantRows);
+    // Insert เฉพาะเมื่อมี Array ไม่ใช่ค่าว่าง
+    if (participantRows.length > 0) {
+      const { error: partError } = await supabase
+        .from('bill_item_participants')
+        .insert(participantRows);
 
-    if (partError) throw partError;
+      if (partError) throw new Error(`[Insert Participants] ${partError.message || JSON.stringify(partError)}`);
+    }
   }
 
   return billId;

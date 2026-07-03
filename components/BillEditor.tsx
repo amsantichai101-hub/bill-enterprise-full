@@ -93,21 +93,23 @@ function newBlankBill(): BillState {
 }
 
 function normalizeImportedBill(raw: any): BillState {
+  // ดึงเฉพาะก้อน state ถ้าไฟล์ JSON มีโครงสร้างแบบ export
+  const rawState = raw.state ? raw.state : raw;
   const base: any = clone(demoState);
 
   const normalized: any = {
     ...base,
-    ...raw,
-    ownerName: raw?.ownerName || '',
-    promptPayNumber: raw?.promptPayNumber || '',
-    status: billStatuses.includes(raw?.status) ? raw.status : 'draft',
-    attachedImage: raw?.attachedImage || '',
+    ...rawState,
+    ownerName: rawState?.ownerName || '',
+    promptPayNumber: rawState?.promptPayNumber || '',
+    status: billStatuses.includes(rawState?.status) ? rawState.status : 'draft',
+    attachedImage: rawState?.attachedImage || '',
     settings: {
       ...base.settings,
-      ...(raw?.settings || {}),
+      ...(rawState?.settings || {}),
     },
-    people: Array.isArray(raw?.people)
-      ? raw.people.map((p: any) => ({
+    people: Array.isArray(rawState?.people)
+      ? rawState.people.map((p: any) => ({
           id: p?.id || uid(),
           name: p?.name || '',
           active: typeof p?.active === 'boolean' ? p.active : true,
@@ -115,8 +117,8 @@ function normalizeImportedBill(raw: any): BillState {
           note: p?.note || '',
         }))
       : [],
-    items: Array.isArray(raw?.items)
-      ? raw.items.map((it: any) => ({
+    items: Array.isArray(rawState?.items)
+      ? rawState.items.map((it: any) => ({
           id: it?.id || uid(),
           name: it?.name || '',
           category: categories.includes(it?.category) ? it.category : 'food',
@@ -240,17 +242,64 @@ export default function BillEditor({
     }));
   };
 
+  // ----------------------------------------------------
+  // ระบบตรวจสอบข้อมูล (Validation) ก่อนบันทึก
+  // ----------------------------------------------------
+  const validateBeforeSave = (): string | null => {
+    if (!state.name || state.name.trim() === '') {
+      return '❌ กรุณาระบุ "ชื่อบิล" ก่อนทำการบันทึกครับ';
+    }
+    if (!state.people || state.people.length === 0) {
+      return '❌ กรุณาเพิ่ม "รายการคน" อย่างน้อย 1 คนครับ';
+    }
+    if (state.people.some(p => !p.name || p.name.trim() === '')) {
+      return '❌ มีรายการคนบางรายการที่ยังไม่ได้ใส่ "ชื่อ" กรุณาระบุชื่อคนให้ครบครับ';
+    }
+    if (!state.items || state.items.length === 0) {
+      return '❌ กรุณาเพิ่ม "รายการบิล" (อาหาร/เครื่องดื่ม) อย่างน้อย 1 รายการครับ';
+    }
+    if (state.items.some(it => !it.name || it.name.trim() === '')) {
+      return '❌ มีรายการบิลบางรายการที่ยังไม่ได้ใส่ "ชื่อ" กรุณาระบุชื่อรายการให้ครบครับ';
+    }
+    return null;
+  };
+
   const onSave = async () => {
+    const validationError = validateBeforeSave();
+    if (validationError) {
+      alert(validationError); 
+      setMessage(validationError);
+      return;
+    }
+
     setSaving(true);
     setMessage('');
 
     try {
       const billId = await saveBill(state);
+      
+      if (!billId || billId === 'undefined' || billId === 'null') {
+        throw new Error("ไม่ได้รับ Bill ID จากฐานข้อมูล");
+      }
+
       setState((prev) => ({ ...prev, id: String(billId) } as BillState));
       setMessage(`บันทึกสำเร็จ ✅ Bill ID: ${billId}`);
+      alert(`บันทึกข้อมูลเรียบร้อยแล้ว ✅\n(Bill ID: ${billId})`);
+
     } catch (e: any) {
-      console.error('SAVE ERROR:', e);
-      setMessage(`เกิดข้อผิดพลาด: ${e?.message || 'unknown error'}`);
+      console.error('SAVE ERROR DETAILS:', e);
+      let errorMessage = 'unknown error';
+      if (e instanceof Error) {
+        errorMessage = e.message;
+      } else if (typeof e === 'string') {
+        errorMessage = e;
+      } else if (e && typeof e === 'object') {
+        errorMessage = e.message || e.error_description || e.details || JSON.stringify(e);
+      }
+      
+      const fullErrorMsg = `เกิดข้อผิดพลาดในการบันทึก: ${errorMessage}`;
+      alert(`❌ ไม่สามารถบันทึกได้!\n\n${errorMessage}\n\n(โปรดเช็คการเชื่อมต่อ Database หรือโครงสร้างข้อมูล)`);
+      setMessage(fullErrorMsg);
     } finally {
       setSaving(false);
     }
@@ -283,10 +332,25 @@ export default function BillEditor({
     try {
       const text = await file.text();
       const raw = JSON.parse(text);
-      setState(normalizeImportedBill(raw));
+      const importedState = normalizeImportedBill(raw);
+
+      // 🔥 การจัดการ ID อัจฉริยะ ป้องกันปัญหาบันทึกซ้ำ/สร้างใหม่
+      if (state.id) {
+        // หากเรากำลัง "อัปเดต" บิลที่มีอยู่แล้ว ให้ใช้ ID เดิม เพื่อไม่ให้เผลอสร้างบิลใหม่
+        importedState.id = state.id;
+      } else {
+        // หากเป็นการ "สร้างใหม่" ให้เคลียร์ ID ที่ติดมากับไฟล์ JSON เพื่อไม่ให้ Error
+        delete importedState.id;
+      }
+
+      setState(importedState);
       setMessage(`นำเข้า JSON สำเร็จ: ${file.name}`);
     } catch (e: any) {
       setMessage(`นำเข้า JSON ไม่สำเร็จ: ${e?.message || 'invalid file'}`);
+    }
+    // รีเซ็ต input หลังจากเลือกไฟล์
+    if (importJsonRef.current) {
+        importJsonRef.current.value = '';
     }
   };
 
@@ -682,23 +746,36 @@ export default function BillEditor({
             </p>
           </div>
 
-          <div className="actions-row actions-row-mobile desktop-only">
-            {!isReadOnly && <button className="btn secondary" onClick={onClearAll} type="button">เคลียร์ทั้งหมด</button>}
-            {!isReadOnly && <button className="btn secondary" onClick={onRollForward} type="button">Roll Forward</button>}
-            <button className="btn secondary" onClick={onExportSummaryImage} type="button" disabled={exportingImage}>
-              {exportingImage ? '...' : 'ส่งออก (สรุป)'}
-            </button>
-            <button className="btn secondary" onClick={onExportDetailedImage} type="button" disabled={exportingImage}>
-              {exportingImage ? '...' : 'ส่งออก (ละเอียด+QR)'}
-            </button>
-            {/* โชว์ปุ่มแชร์เฉพาะตอนแก้ไขที่มี ID แล้ว */}
-            {!isReadOnly && state.id && <ShareButton billId={state.id} />}
+          <div className="responsive-actions">
             {!isReadOnly && (
-              <button className="btn primary" onClick={onSave} disabled={saving} type="button">
+              <button className="btn secondary half-width" onClick={onClearAll} type="button">
+                เคลียร์ทั้งหมด
+              </button>
+            )}
+            {!isReadOnly && (
+              <button className="btn secondary half-width" onClick={onRollForward} type="button">
+                Roll Forward
+              </button>
+            )}
+            <button className="btn secondary half-width" onClick={onExportSummaryImage} type="button" disabled={exportingImage}>
+              {exportingImage ? '...' : 'รูป (สรุป)'}
+            </button>
+            <button className="btn secondary half-width" onClick={onExportDetailedImage} type="button" disabled={exportingImage}>
+              {exportingImage ? '...' : 'รูป (ละเอียด+QR)'}
+            </button>
+
+            {/* หุ้ม ShareButton ด้วย div เพื่อให้บังคับกว้างเต็ม 100% ได้ง่าย */}
+            {!isReadOnly && state.id && (
+              <div className="full-width share-btn-wrapper">
+                <ShareButton billId={state.id} />
+              </div>
+            )}
+
+            {!isReadOnly && (
+              <button className="btn primary full-width" onClick={onSave} disabled={saving} type="button">
                 {saving ? 'กำลังบันทึก...' : mode === 'create' ? 'บันทึกบิล' : 'อัปเดตบิล'}
               </button>
             )}
-            
           </div>
         </div>
 

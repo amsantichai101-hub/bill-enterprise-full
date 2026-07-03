@@ -1327,3 +1327,29 @@ input[type='checkbox'] {
     width: 100%;
   }
 }
+
+.responsive-actions {
+  display: flex;
+  flex-wrap: wrap;      /* อนุญาตให้ปุ่มปัดตกบรรทัดใหม่เมื่อที่ว่างไม่พอ */
+  gap: 12px;            /* กำหนดช่องไฟระหว่างปุ่มให้เท่ากันเสมอ */
+  align-items: center;
+  justify-content: flex-end; /* จัดปุ่มให้ชิดขวา (เปลี่ยนเป็น center ได้ถ้าชอบตรงกลาง) */
+  width: 100%;
+  margin-top: 1rem;
+}
+
+/* ตั้งค่าสำหรับหน้าจอมือถือ (เล็กกว่า 768px) */
+@media (max-width: 768px) {
+  .responsive-actions {
+    justify-content: center;
+  }
+  
+  /* ให้ปุ่มแต่ละปุ่ม หรือ ShareButton ขยายขนาดเพื่อรองรับการแตะบนมือถือ */
+  .responsive-actions > button,
+  .responsive-actions > div {
+    flex: 1 1 calc(50% - 12px); /* จัดเป็น 2 แถว */
+    min-width: 140px;           /* ป้องกันปุ่มบีบตัวจนเล็กเกินไป */
+    text-align: center;
+    justify-content: center;
+  }
+}
