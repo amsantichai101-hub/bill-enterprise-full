@@ -1,81 +1,73 @@
-'use client';
-
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { AlertCircle } from 'lucide-react';
 import BillEditor from '@/components/BillEditor';
-import { getBillDetail } from '@/lib/repo';
-import { BillState } from '@/lib/types';
+import { getBillDetailForSession } from '@/lib/server/bills-repo';
+import { getServerSession } from '@/lib/server/session';
+import { listSlipsForBill } from '@/lib/server/slips-store';
 
-export default function BillDetailPage({
+export default async function BillDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const [billId, setBillId] = useState('');
-  const [data, setData] = useState<BillState | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [{ id }, session] = await Promise.all([params, getServerSession()]);
+  if (!session) {
+    redirect(`/login?next=${encodeURIComponent(`/bill/${id}`)}`);
+  }
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const resolved = await params;
-        setBillId(resolved.id);
+  const result = await getBillDetailForSession(session, id);
 
-        const result = await getBillDetail(resolved.id);
-
-        if (result.error) {
-          setError(result.error.message || 'ไม่สามารถโหลดข้อมูลบิลได้');
-          setData(null);
-        } else {
-          setData(result.data);
-        }
-      } catch (e: any) {
-        setError(e?.message || 'unexpected error');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    load();
-  }, [params]);
-
-  if (loading) {
+  if (result.status !== 200) {
     return (
-      <main className="page-wrap">
-        <section className="hero card">
-          <div>
-            <div className="eyebrow">Bill Detail</div>
-            <h1>กำลังโหลดข้อมูลบิล...</h1>
-            <p>กรุณารอสักครู่</p>
-          </div>
-        </section>
+      <main className="page-shell bill-ui">
+        <div className="page-wrap">
+          <section className="hero card">
+            <div className="hero-content">
+              <div className="eyebrow">{result.status === 403 ? '403 Forbidden' : '404 Not Found'}</div>
+              <h1>{result.status === 403 ? 'ไม่มีสิทธิ์เข้าดูบิลนี้' : 'ไม่พบบิล'}</h1>
+              <p>{result.error}</p>
+            </div>
+            <div className="actions-row">
+              <Link className="btn secondary" href="/history">
+                กลับหน้าประวัติบิล
+              </Link>
+              {session.canCreateBill && (
+                <Link className="btn primary" href="/bill/create">
+                  สร้างบิลใหม่
+                </Link>
+              )}
+            </div>
+          </section>
+        </div>
       </main>
     );
   }
 
-  if (error || !data) {
-    return (
-      <main className="page-wrap">
-        <section className="hero card">
-          <div>
-            <div className="eyebrow">Bill Detail</div>
-            <h1>ไม่พบบิล</h1>
-            <p>{error || 'ไม่สามารถโหลดข้อมูลได้'}</p>
-          </div>
+  const readOnly = !result.access.canEdit;
+  const slips = await listSlipsForBill(session, result.bill).catch(() => []);
 
-          <div className="actions-row">
-            <Link className="btn secondary" href="/history">
-              ย้อนกลับ
-            </Link>
-            <Link className="btn primary" href="/bill/create">
-              สร้างบิลใหม่
-            </Link>
+  return (
+    <>
+      {readOnly && (
+        <div className="page-wrap no-print" style={{ paddingBottom: 0 }}>
+          <div className="readonly-banner">
+            <AlertCircle size={18} />
+            <span>
+              โหมดผู้เข้าร่วม: คุณสามารถสแกน QR จ่ายเงินและอัปโหลดสลิปได้ทันที (แก้ไขรายละเอียดบิลได้เฉพาะเจ้าของบิลหรือแอดมิน)
+            </span>
           </div>
-        </section>
-      </main>
-    );
-  }
-
-  return <BillEditor initialState={{ ...data, id: billId }} mode="edit" />;
+        </div>
+      )}
+      <BillEditor
+        initialState={result.bill}
+        mode="edit"
+        isReadOnly={readOnly}
+        lockedOwnerName={session.role === 'member' ? session.memberName : undefined}
+        currentUserName={session.role === 'admin' ? undefined : session.displayName}
+        canReviewSlips={result.access.canEdit}
+        initialSlips={slips}
+      />
+    </>
+  );
 }

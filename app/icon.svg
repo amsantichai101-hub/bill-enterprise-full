@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="wbBg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="48%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="wbShine" x1="16" y1="12" x2="96" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wbReceipt" x1="34" y1="26" x2="94" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.92"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#wbBg)"/>
+  <rect x="4" y="4" width="120" height="62" rx="30" fill="url(#wbShine)"/>
+  <path d="M36 31C36 27.6863 38.6863 25 42 25H86C89.3137 25 92 27.6863 92 31V96.5C92 98.4 89.8 99.5 88.3 98.3L81.8 93.2C80.7 92.3 79.2 92.3 78.1 93.2L71.9 98.2C70.8 99.1 69.2 99.1 68.1 98.2L61.9 93.2C60.8 92.3 59.2 92.3 58.1 93.2L51.9 98.2C50.8 99.1 49.2 99.1 48.1 98.2L41.7 93.2C40.2 92 36 93.1 36 95V31Z" fill="url(#wbReceipt)"/>
+  <path d="M47 46L52.8 66L59.4 51.5L66 66L71.8 46" stroke="#2563eb" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="81" cy="46" r="5" fill="#7c3aed"/>
+  <rect x="47" y="75" width="34" height="5.5" rx="2.75" fill="#93c5fd"/>
+</svg>

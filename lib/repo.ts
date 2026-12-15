@@ -1,238 +1,247 @@
-import { BillState } from '@/lib/types';
-import { supabase } from '@/lib/supabase';
+import {
+  BillAccess,
+  BillListItem,
+  BillState,
+  MemberRecord,
+  NotificationRecord,
+  NotifyBillResult,
+  PaymentSlipRecord,
+  PublicBillOption,
+  PushSubscriptionJSON,
+  Session,
+} from '@/lib/types';
 
-export async function getBills() {
-  return supabase
-    .from('bills')
-    .select('id, name, event_date, created_at, data, owner_name, status, promptpay_number')
-    .order('created_at', { ascending: false });
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
-export async function getBillDetail(id: string) {
-  const billRes = await supabase
-    .from('bills')
-    .select('*')
-    .eq('id', id)
-    .single();
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
 
-  if (billRes.error || !billRes.data) {
-    return { data: null, error: billRes.error };
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      payload?.error || `Request failed (${res.status})`,
+      res.status,
+      payload?.code
+    );
   }
+  return payload as T;
+}
 
-  const peopleRes = await supabase
-    .from('bill_people')
-    .select('*')
-    .eq('bill_id', id);
+export async function getSession(): Promise<Session | null> {
+  const data = await requestJson<{ session: Session | null }>('/api/auth/session', {
+    cache: 'no-store',
+  });
+  return data.session;
+}
 
-  const itemsRes = await supabase
-    .from('bill_items')
-    .select('*')
-    .eq('bill_id', id);
+export async function loginAdmin(password: string): Promise<Session> {
+  const data = await requestJson<{ session: Session }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'admin', password }),
+  });
+  return data.session;
+}
 
-  const participantsRes = await supabase
-    .from('bill_item_participants')
-    .select('*')
-    .eq('bill_id', id);
+export async function loginMember(
+  name: string,
+  options?: { pin?: string; deviceKey?: string }
+): Promise<{ session: Session; isNew?: boolean }> {
+  return requestJson<{ session: Session; isNew?: boolean }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({
+      mode: 'member',
+      name,
+      pin: options?.pin,
+      deviceKey: options?.deviceKey,
+    }),
+  });
+}
 
-  const people = peopleRes.data || [];
-  const items = itemsRes.data || [];
-  const participants = participantsRes.data || [];
+export async function loginGuest(name: string, billIds: string[]): Promise<Session> {
+  const data = await requestJson<{ session: Session }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ mode: 'guest', name, billIds }),
+  });
+  return data.session;
+}
 
-  const mappedPeople = people.map((p: any) => ({
-    id: p.legacy_id || p.id,
-    name: p.name,
-    active: p.is_active ?? true,
-    drinkTier: p.drink_tier || 'mid',
-    note: p.note || '',
-    isPaid: p.is_paid ?? false, // [NEW] ดึงสถานะการจ่ายเงินจาก Database
-  }));
+export async function logout(): Promise<void> {
+  await requestJson<{ ok: true }>('/api/auth/logout', { method: 'POST' });
+}
 
-  const personDbIdToLegacyId = Object.fromEntries(
-    people.map((p: any) => [p.id, p.legacy_id || p.id])
+export async function getPublicBillOptions(): Promise<PublicBillOption[]> {
+  const data = await requestJson<{ bills: PublicBillOption[] }>('/api/auth/public-bills', {
+    cache: 'no-store',
+  });
+  return data.bills;
+}
+
+export async function getBills(): Promise<{ bills: BillListItem[]; session: Session }> {
+  return requestJson<{ bills: BillListItem[]; session: Session }>('/api/bills', {
+    cache: 'no-store',
+  });
+}
+
+export async function getBillDetail(
+  id: string
+): Promise<{ bill: BillState; access: BillAccess; session: Session }> {
+  return requestJson<{ bill: BillState; access: BillAccess; session: Session }>(
+    `/api/bills/${encodeURIComponent(id)}`,
+    { cache: 'no-store' }
   );
-
-  const participantMap = participants.reduce((acc: Record<string, string[]>, row: any) => {
-    const personLegacyId = personDbIdToLegacyId[row.person_id];
-    if (!personLegacyId) return acc;
-
-    if (!acc[row.item_id]) {
-      acc[row.item_id] = [];
-    }
-
-    acc[row.item_id].push(personLegacyId);
-    return acc;
-  }, {});
-
-  const mappedItems = items.map((item: any) => ({
-    id: item.legacy_id || item.id,
-    name: item.name,
-    category: item.category || 'food',
-    qty: item.qty ?? 1,
-    unitPrice: Number(item.unit_price ?? 0),
-    discountPercent: Number(item.discount_percent ?? 0),
-    splitMode: item.split_mode || 'all',
-    participantIds: participantMap[item.id] || [],
-    ownerId: item.owner_person_id
-      ? personDbIdToLegacyId[item.owner_person_id] || undefined
-      : undefined,
-    note: item.note || '',
-  }));
-
-  const snapshot = billRes.data.data;
-
-  const finalState: BillState = snapshot
-    ? {
-        ...snapshot,
-        id: billRes.data.id,
-        name: billRes.data.name,
-        eventDate: billRes.data.event_date || snapshot.eventDate,
-      }
-    : {
-        id: billRes.data.id,
-        name: billRes.data.name || '',
-        eventDate: billRes.data.event_date || '',
-        people: mappedPeople,
-        items: mappedItems,
-        settings: {
-          taxPercent: 0,
-          servicePercent: 0,
-          overallDiscount: 0,
-          sharedPool: 0,
-          currency: 'THB',
-        },
-      };
-
-  if (!finalState.ownerName) finalState.ownerName = billRes.data.owner_name || '';
-  if (!finalState.status) finalState.status = billRes.data.status || 'draft';
-  if (!finalState.promptPayNumber) finalState.promptPayNumber = billRes.data.promptpay_number || '';
-
-  if (!finalState.people || finalState.people.length === 0) {
-    finalState.people = mappedPeople;
-  }
-
-  if (!finalState.items || finalState.items.length === 0) {
-    finalState.items = mappedItems;
-  }
-
-  return {
-    data: finalState,
-    error: peopleRes.error || itemsRes.error || participantsRes.error || null,
-  };
 }
 
-export async function saveBill(state: BillState) {
-  // 1. เตรียมข้อมูลบิล
-  const billPayload = {
-    name: state.name || 'Untitled Bill',
-    event_date: state.eventDate || new Date().toISOString().slice(0, 10),
-    owner_name: state.ownerName || null,
-    status: state.status || 'draft',
-    promptpay_number: state.promptPayNumber || null,
-    data: state, 
-  };
-
-  let billId = state.id;
-
-  // 2. Insert หรือ Update บิลหลัก
-  if (billId) {
-    const { error } = await supabase
-      .from('bills')
-      .update(billPayload)
-      .eq('id', billId);
-
-    if (error) throw new Error(`[Update Bill] ${error.message || JSON.stringify(error)}`);
-
-    // ล้างข้อมูลความสัมพันธ์เก่าทิ้งทั้งหมดก่อนสร้างใหม่
-    await supabase.from('bill_item_participants').delete().eq('bill_id', billId);
-    await supabase.from('bill_items').delete().eq('bill_id', billId);
-    await supabase.from('bill_people').delete().eq('bill_id', billId);
-  } else {
-    const { data, error } = await supabase
-      .from('bills')
-      .insert(billPayload)
-      .select('id')
-      .single();
-
-    if (error) throw new Error(`[Insert Bill] ${error.message || JSON.stringify(error)}`);
-    if (!data) throw new Error('[Insert Bill] No ID returned from database');
-    billId = data.id;
-  }
-
-  // 3. จัดการข้อมูลคน (People) - ทำเฉพาะเมื่อมีคน
-  let peopleMap: Record<string, any> = {};
-  if (state.people && state.people.length > 0) {
-    const peopleRows = state.people.map((p: any) => ({
-      legacy_id: p.id,
-      bill_id: billId,
-      name: p.name || 'Unnamed',
-      drink_tier: p.drinkTier || 'mid',
-      is_active: p.active ?? true,
-      is_paid: p.isPaid ?? false, // [NEW] บันทึกสถานะการจ่ายเงินลง Database
-      note: p.note || null,
-    }));
-
-    const { data: insertedPeople, error: peopleError } = await supabase
-      .from('bill_people')
-      .insert(peopleRows)
-      .select('id, legacy_id');
-
-    if (peopleError) throw new Error(`[Insert People] ${peopleError.message || JSON.stringify(peopleError)}`);
-
-    peopleMap = Object.fromEntries(
-      (insertedPeople || []).map((p: any) => [p.legacy_id, p.id])
+export async function saveBill(
+  state: BillState
+): Promise<{ id: string; bill: BillState; access: BillAccess }> {
+  if (state.id) {
+    return requestJson<{ id: string; bill: BillState; access: BillAccess }>(
+      `/api/bills/${encodeURIComponent(state.id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(state),
+      }
     );
   }
+  return requestJson<{ id: string; bill: BillState; access: BillAccess }>('/api/bills', {
+    method: 'POST',
+    body: JSON.stringify(state),
+  });
+}
 
-  // 4. จัดการข้อมูลรายการบิล (Items) - ทำเฉพาะเมื่อมีรายการ
-  let itemMap: Record<string, any> = {};
-  if (state.items && state.items.length > 0) {
-    const itemRows = state.items.map((item) => ({
-      legacy_id: item.id,
-      bill_id: billId,
-      name: item.name || 'Unnamed Item',
-      category: item.category || 'food',
-      qty: item.qty || 1,
-      unit_price: item.unitPrice || 0,
-      discount_percent: item.discountPercent || 0,
-      split_mode: item.splitMode || 'all',
-      owner_person_id: item.ownerId ? peopleMap[item.ownerId] ?? null : null,
-      note: item.note || null,
-    }));
+export async function deleteBill(id: string): Promise<void> {
+  await requestJson<{ deleted: true }>(`/api/bills/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
 
-    const { data: insertedItems, error: itemError } = await supabase
-      .from('bill_items')
-      .insert(itemRows)
-      .select('id, legacy_id');
+export async function listMembers(): Promise<{ members: MemberRecord[]; storage: 'supabase' | 'local' }> {
+  return requestJson<{ members: MemberRecord[]; storage: 'supabase' | 'local' }>('/api/members', {
+    cache: 'no-store',
+  });
+}
 
-    if (itemError) throw new Error(`[Insert Items] ${itemError.message || JSON.stringify(itemError)}`);
+export async function getMemberDirectory(): Promise<Array<{ name: string; pushEnabled: boolean }>> {
+  const data = await requestJson<{ names: Array<{ name: string; pushEnabled: boolean }> }>(
+    '/api/members/directory',
+    { cache: 'no-store' }
+  );
+  return data.names;
+}
 
-    itemMap = Object.fromEntries(
-      (insertedItems || []).map((i: any) => [i.legacy_id, i.id])
-    );
+export async function addMember(name: string): Promise<MemberRecord> {
+  const data = await requestJson<{ member: MemberRecord }>('/api/members', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  return data.member;
+}
+
+export async function removeMember(name: string): Promise<void> {
+  await requestJson<{ deleted: true }>(`/api/members?name=${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getDeviceStatus(): Promise<{
+  vapidPublicKey: string | null;
+  devices: Array<{ id: string; deviceKey: string; hasPush: boolean; updatedAt: string }>;
+}> {
+  return requestJson('/api/devices', { cache: 'no-store' });
+}
+
+export async function registerDevice(
+  deviceKey: string,
+  pushSubscription?: PushSubscriptionJSON | null
+): Promise<{
+  device: { id: string; deviceKey: string; hasPush: boolean; updatedAt: string };
+  storage: 'supabase' | 'local';
+}> {
+  return requestJson('/api/devices', {
+    method: 'POST',
+    body: JSON.stringify({ deviceKey, pushSubscription }),
+  });
+}
+
+export async function getNotifications(): Promise<{
+  notifications: NotificationRecord[];
+  unreadCount: number;
+}> {
+  return requestJson('/api/notifications', { cache: 'no-store' });
+}
+
+export async function markNotificationsRead(ids?: string[]): Promise<void> {
+  await requestJson('/api/notifications', {
+    method: 'PATCH',
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export async function notifyBillMembers(
+  billId: string,
+  kind: 'bill_sent' | 'follow_up',
+  targetNames?: string[]
+): Promise<NotifyBillResult> {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}/notify`, {
+    method: 'POST',
+    body: JSON.stringify({ kind, targetNames }),
+  });
+}
+
+export async function getBillSlips(billId: string): Promise<PaymentSlipRecord[]> {
+  const data = await requestJson<{ slips: PaymentSlipRecord[] }>(
+    `/api/bills/${encodeURIComponent(billId)}/slips`,
+    { cache: 'no-store' }
+  );
+  return data.slips;
+}
+
+export async function uploadPaymentSlip(
+  billId: string,
+  personId: string,
+  file: File,
+  note?: string
+): Promise<{ slip: PaymentSlipRecord; bill: BillState; ownerNotified: boolean }> {
+  const form = new FormData();
+  form.append('personId', personId);
+  form.append('file', file);
+  if (note) form.append('note', note);
+
+  const res = await fetch(`/api/bills/${encodeURIComponent(billId)}/slips`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: form,
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(payload?.error || `อัปโหลดสลิปไม่สำเร็จ (${res.status})`, res.status);
   }
+  return payload as { slip: PaymentSlipRecord; bill: BillState; ownerNotified: boolean };
+}
 
-  // 5. จัดการความสัมพันธ์คนกับรายการ (Participants)
-  if (state.items && state.items.length > 0) {
-    const participantRows = state.items
-      .flatMap((item) =>
-        (item.participantIds || []).map((personId) => ({
-          bill_id: billId,
-          item_id: itemMap[item.id],
-          person_id: peopleMap[personId],
-        }))
-      )
-      // กรองเอาเฉพาะข้อมูลที่มี id ตรงกันจริงๆ เพื่อป้องกัน Foreign Key Error
-      .filter((x) => x.item_id != null && x.person_id != null);
-
-    // Insert เฉพาะเมื่อมี Array ไม่ใช่ค่าว่าง
-    if (participantRows.length > 0) {
-      const { error: partError } = await supabase
-        .from('bill_item_participants')
-        .insert(participantRows);
-
-      if (partError) throw new Error(`[Insert Participants] ${partError.message || JSON.stringify(partError)}`);
-    }
-  }
-
-  return billId;
+export async function reviewPaymentSlip(
+  billId: string,
+  slipId: string,
+  decision: 'verified' | 'rejected'
+): Promise<{ slip: PaymentSlipRecord; bill: BillState }> {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}/slips/${encodeURIComponent(slipId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ decision }),
+  });
 }

@@ -2,6 +2,9 @@ export type Category = 'food' | 'drink' | 'mixer' | 'shared' | 'personal';
 export type SplitMode = 'all' | 'selected' | 'owner' | 'weighted-tier' | 'none';
 export type DrinkTier = 'none' | 'low' | 'mid' | 'high' | 'heavy';
 export type BillStatus = 'draft' | 'calculated' | 'sent' | 'pending' | 'paid';
+export type PaymentStatus = 'unpaid' | 'paid_by_slip' | 'verified';
+export type SlipStatus = 'submitted' | 'verified' | 'rejected';
+export type NotificationType = 'bill_sent' | 'follow_up' | 'slip_uploaded' | 'slip_rejected';
 
 export interface Person {
   id: string;
@@ -9,7 +12,10 @@ export interface Person {
   active: boolean;
   drinkTier: DrinkTier;
   note?: string;
-  isPaid?: boolean; // <-- เพิ่มฟิลด์นี้เพื่อเก็บสถานะว่าโอนเงินให้เจ้าของบิลหรือยัง
+  isPaid?: boolean;
+  paymentStatus?: PaymentStatus;
+  paidAt?: string;
+  lastRemindedAt?: string;
 }
 
 export interface Item {
@@ -38,9 +44,9 @@ export interface BillState {
   name: string;
   eventDate?: string;
   ownerName?: string;
-  promptPayNumber?: string; // เพิ่มฟิลด์พร้อมเพย์
+  promptPayNumber?: string;
   status?: BillStatus;
-  
+  sentAt?: string;
   people: Person[];
   items: Item[];
   settings: AppSettings;
@@ -56,4 +62,127 @@ export interface PersonBreakdown {
   total: number;
   details: string[];
   isPaid?: boolean;
+}
+
+export type SessionRole = 'admin' | 'member' | 'guest';
+
+export type Session =
+  | {
+      role: 'admin';
+      displayName: string;
+      canCreateBill: true;
+      issuedAt: number;
+      expiresAt: number;
+    }
+  | {
+      role: 'member';
+      memberName: string;
+      normalizedName: string;
+      displayName: string;
+      deviceKey?: string;
+      canCreateBill: true;
+      issuedAt: number;
+      expiresAt: number;
+    }
+  | {
+      role: 'guest';
+      displayName: string;
+      normalizedName: string;
+      allowedBillIds: string[];
+      canCreateBill: false;
+      issuedAt: number;
+      expiresAt: number;
+    };
+
+export interface BillAccess {
+  canView: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  relation: 'admin' | 'owner' | 'participant' | 'guest' | 'none';
+}
+
+export interface BillListItem {
+  id: string;
+  name: string;
+  event_date: string | null;
+  created_at: string;
+  owner_name: string | null;
+  status: BillStatus;
+  promptpay_number: string | null;
+  data: BillState | null;
+  access: BillAccess;
+}
+
+export interface PublicBillOption {
+  id: string;
+  name: string;
+  eventDate: string | null;
+}
+
+export interface MemberRecord {
+  name: string;
+  normalizedName: string;
+  source: 'roster' | 'bill';
+  hasPin?: boolean;
+  deviceCount?: number;
+  pushEnabledCount?: number;
+  createdAt?: string;
+}
+
+export interface PushSubscriptionJSON {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+export interface MemberDeviceRecord {
+  id: string;
+  memberNormalizedName: string;
+  memberDisplayName: string;
+  deviceKey: string;
+  pushSubscription: PushSubscriptionJSON | null;
+  userAgent?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentSlipRecord {
+  id: string;
+  billId: string;
+  personLegacyId: string;
+  personName: string;
+  uploadedByName: string;
+  amount: number;
+  storagePath: string;
+  mimeType: string;
+  note?: string;
+  status: SlipStatus;
+  createdAt: string;
+  reviewedAt?: string | null;
+  imageUrl: string;
+}
+
+export interface NotificationRecord {
+  id: string;
+  recipientNormalizedName: string;
+  recipientDisplayName: string;
+  senderName: string;
+  billId?: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  url: string;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export interface NotifyBillResult {
+  notifiedCount: number;
+  pushSentCount: number;
+  pushFailedCount: number;
+  recipients: string[];
+  billStatus?: BillStatus;
 }

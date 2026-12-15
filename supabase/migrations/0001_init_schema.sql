@@ -16,10 +16,20 @@ create table public.bills (
   constraint bills_pkey primary key (id)
 ) TABLESPACE pg_default;
 
--- Trigger สำหรับอัปเดต updated_at อัตโนมัติ (ต้องมี Function set_updated_at() สร้างไว้ก่อน)
+-- Trigger function สำหรับอัปเดต updated_at อัตโนมัติ
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
 create trigger trg_bills_updated_at BEFORE
 update on bills for EACH row
-execute FUNCTION set_updated_at ();
+execute FUNCTION public.set_updated_at ();
 
 
 -- 2. Table: bill_people (เก็บข้อมูลสมาชิกร่วมบิล)
