@@ -29,7 +29,7 @@ export default async function HomePage() {
 
             <div className="welcome-badge">
               <Sparkles size={14} />
-              <span>We Bill • Mobile-first Bill Experience</span>
+              <span>We Bill • Bill Experience</span>
             </div>
 
             <h1 className="welcome-title">
