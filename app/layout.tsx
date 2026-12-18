@@ -27,12 +27,22 @@ export const metadata: Metadata = {
   description:
     'We Bill แอปหารบิลสไตล์เรียบหรู เน้นมือถือ ลงทะเบียนชื่อเล่น แจ้งเตือน Push สแกน PromptPay QR และแนบสลิปอัปเดตอัตโนมัติ',
   manifest: '/manifest.json',
+  icons: {
+    icon: [
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
     title: 'We Bill',
   },
 };
+
+const EARLY_PWA_CAPTURE_SCRIPT = `(function(){window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__wbDeferredPrompt=e;window.dispatchEvent(new Event('wb:beforeinstallprompt'));});})();`;
 
 export const viewport: Viewport = {
   themeColor: '#f5f7fc',
@@ -46,6 +56,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="th" className={`${anuphanThai.variable} ${inter.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: EARLY_PWA_CAPTURE_SCRIPT }} />
+      </head>
       <body>
         <div className="ambient-glow no-print" aria-hidden="true">
           <span className="glow-orb orb-1" />

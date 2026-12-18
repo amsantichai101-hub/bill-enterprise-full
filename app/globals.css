@@ -2690,8 +2690,281 @@ input[type='checkbox']:focus-visible {
   gap: 12px;
 }
 
+/* ==================== PWA Auto Install Prompt & Guide Modal ==================== */
+@keyframes pwaBannerSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pwa-install-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 18px 44px -12px rgba(15, 23, 42, 0.24),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: pwaBannerSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pwa-install-banner.above-tabbar {
+  bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+}
+
+.pwa-banner-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
+}
+
+.pwa-banner-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pwa-banner-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.pwa-banner-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pwa-banner-top strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.pwa-banner-copy p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.pwa-device-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 113, 227, 0.1);
+  color: var(--apple-blue);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.pwa-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pwa-install-cta {
+  white-space: nowrap;
+  padding: 7px 12px !important;
+  font-size: 12.5px !important;
+}
+
+.pwa-dismiss-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.pwa-dismiss-btn:hover {
+  background: rgba(15, 23, 42, 0.1);
+  color: var(--text-primary);
+}
+
+.pwa-install-modal {
+  width: min(440px, 100%);
+  max-height: min(84vh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    0 32px 72px -16px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: notifModalIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow-y: auto;
+}
+
+.pwa-modal-app-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22);
+}
+
+.pwa-modal-app-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pwa-modal-subtitle {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.pwa-step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pwa-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.pwa-step-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(0, 113, 227, 0.11);
+  color: var(--apple-blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.pwa-step-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.pwa-step-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.pwa-step-num {
+  color: var(--apple-blue);
+  font-weight: 700;
+}
+
+.pwa-step-detail {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.pwa-modal-footnote {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: rgba(0, 113, 227, 0.07);
+  color: #1d4ed8;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pwa-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.pwa-install-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 130;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.25);
+  white-space: nowrap;
+}
+
+.pwa-install-toast.above-tabbar {
+  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+}
+
 /* ==================== Responsive Breakpoints ==================== */
 @media (min-width: 768px) {
+  .pwa-install-banner,
+  .pwa-install-banner.above-tabbar {
+    left: auto;
+    right: 20px;
+    bottom: 20px;
+    width: min(430px, calc(100vw - 40px));
+  }
+
+  .pwa-install-toast.above-tabbar {
+    bottom: 22px;
+  }
+
   .app-content-frame {
     padding-bottom: 36px;
   }

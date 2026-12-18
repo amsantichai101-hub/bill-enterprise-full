@@ -7,6 +7,7 @@ import {
   Bell,
   BellRing,
   CheckCheck,
+  Download,
   Home,
   LogOut,
   PlusCircle,
@@ -29,6 +30,7 @@ import {
 } from '@/lib/repo';
 import { NotificationRecord, Session } from '@/lib/types';
 import ShareAppModal from '@/components/ShareAppModal';
+import PwaInstallPrompt, { usePwaInstall } from '@/components/PwaInstallPrompt';
 import { WeBillBrand } from '@/components/WeBillLogo';
 
 export default function AppHeader({ session }: { session: Session | null }) {
@@ -38,6 +40,7 @@ export default function AppHeader({ session }: { session: Session | null }) {
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const pwa = usePwaInstall();
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loadingNotif, setLoadingNotif] = useState(false);
@@ -195,11 +198,32 @@ export default function AppHeader({ session }: { session: Session | null }) {
           </div>
 
           <div className="app-header-right">
+            {pwa.showHeaderButton && pwa.plan && (
+              <button
+                type="button"
+                className={`icon-pill-btn ${pwa.plan.canTriggerNative ? 'has-unread' : ''}`}
+                onClick={() => {
+                  setNotifOpen(false);
+                  setShareOpen(false);
+                  pwa.triggerInstall();
+                }}
+                aria-label="ติดตั้งแอปลงหน้าจอ"
+                title={
+                  pwa.plan.canTriggerNative
+                    ? `ติดตั้งแอปเลย (${pwa.plan.deviceBadge})`
+                    : `วิธีติดตั้งแอปลงหน้าจอ (${pwa.plan.deviceBadge})`
+                }
+              >
+                <Download size={16} />
+              </button>
+            )}
+
             <button
               type="button"
               className="icon-pill-btn"
               onClick={() => {
                 setNotifOpen(false);
+                pwa.closeGuideModal();
                 setShareOpen(true);
               }}
               aria-label="แชร์แอป"
@@ -256,6 +280,7 @@ export default function AppHeader({ session }: { session: Session | null }) {
       </header>
 
       <ShareAppModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <PwaInstallPrompt pwa={pwa} hasMobileTabbar={Boolean(session)} />
 
       {session && notifOpen && (
         <div
