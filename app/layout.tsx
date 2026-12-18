@@ -1,13 +1,20 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
-import { IBM_Plex_Sans_Thai } from 'next/font/google';
+import { Inter, Noto_Sans_Thai } from 'next/font/google';
 import AppHeader from '@/components/AppHeader';
 import { getServerSession } from '@/lib/server/session';
 
-const ibmPlexThai = IBM_Plex_Sans_Thai({
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-apple-latin',
+  display: 'swap',
+});
+
+const notoSansThai = Noto_Sans_Thai({
   subsets: ['thai', 'latin'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-thai',
+  variable: '--font-apple-thai-fallback',
   display: 'swap',
 });
 
@@ -37,7 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const session = await getServerSession();
 
   return (
-    <html lang="th" className={ibmPlexThai.variable}>
+    <html lang="th" className={`${inter.variable} ${notoSansThai.variable}`}>
       <body>
         <div className="ambient-glow no-print" aria-hidden="true">
           <span className="glow-orb orb-1" />

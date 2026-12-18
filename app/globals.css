@@ -26,7 +26,8 @@
   --radius-md: 14px;
   --radius-pill: 999px;
 
-  --font-apple-thai: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", var(--font-thai), "Noto Sans Thai", "Segoe UI", sans-serif;
+  --font-apple-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro Thai", "Sukhumvit Set", "Thonburi", var(--font-apple-latin), var(--font-apple-thai-fallback), "Helvetica Neue", system-ui, sans-serif;
+  --font-apple-thai: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro Thai", "Sukhumvit Set", "Thonburi", var(--font-apple-latin), var(--font-apple-thai-fallback), "Helvetica Neue", system-ui, sans-serif;
 }
 
 *,
@@ -39,6 +40,7 @@ html {
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 body {
@@ -47,9 +49,31 @@ body {
   font-family: var(--font-apple-thai);
   color: var(--text-primary);
   background: var(--bg-canvas);
-  line-height: 1.55;
+  line-height: 1.5;
+  letter-spacing: -0.011em;
   overflow-x: hidden;
-  font-feature-settings: "tnum" on, "cv02" on;
+  font-optical-sizing: auto;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv02" on, "cv03" on, "cv04" on, "cv11" on, "tnum" on;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-apple-display);
+}
+
+h1 {
+  letter-spacing: -0.028em;
+}
+
+h2 {
+  letter-spacing: -0.022em;
+}
+
+h3 {
+  letter-spacing: -0.018em;
 }
 
 a {
@@ -289,7 +313,7 @@ textarea {
   display: none;
 }
 
-/* ==================== Notification Bell & Popover ==================== */
+/* ==================== Notification Bell & Centered Modal ==================== */
 .notif-anchor {
   position: relative;
 }
@@ -338,22 +362,100 @@ textarea {
   box-shadow: 0 3px 10px rgba(239, 68, 68, 0.45);
 }
 
-.notif-popover {
-  position: absolute;
-  top: 46px;
-  right: 0;
-  width: min(350px, calc(100vw - 24px));
-  padding: 14px;
-  z-index: 80;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.22);
+@keyframes notifModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-.notif-popover-head {
+.notif-modal-backdrop {
+  z-index: 140;
+  padding: 20px 16px;
+}
+
+.notif-modal {
+  width: min(440px, 100%);
+  max-height: min(82vh, 620px);
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 32px 72px -16px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: notifModalIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.notif-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.notif-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notif-modal-title-wrap h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.notif-modal-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 113, 227, 0.1);
+  color: var(--apple-blue);
+  flex-shrink: 0;
+}
+
+.notif-head-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 113, 227, 0.12);
+  color: var(--apple-blue);
+  white-space: nowrap;
+}
+
+.notif-modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.notif-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.notif-close-btn:hover {
+  background: rgba(15, 23, 42, 0.1);
+  color: var(--text-primary);
 }
 
 .notif-push-bar {
@@ -366,29 +468,33 @@ textarea {
   background: linear-gradient(135deg, rgba(0, 113, 227, 0.08), rgba(124, 58, 237, 0.08));
   font-size: 12.5px;
   margin-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .notif-status-msg {
   margin: 0 0 8px;
   font-size: 12px;
   color: var(--apple-blue);
+  flex-shrink: 0;
 }
 
 .notif-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 310px;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  padding-right: 2px;
 }
 
 .notif-item {
   display: block;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: rgba(248, 250, 252, 0.7);
-  transition: background 0.15s ease;
+  background: rgba(248, 250, 252, 0.8);
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .notif-item.unread {
@@ -402,7 +508,7 @@ textarea {
 
 .notif-item-title {
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .notif-item-body {
@@ -419,8 +525,8 @@ textarea {
 
 .notif-empty {
   text-align: center;
-  padding: 20px 10px;
-  font-size: 13px;
+  padding: 32px 12px;
+  font-size: 13.5px;
   color: var(--text-muted);
 }
 

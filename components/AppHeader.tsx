@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   BellRing,
@@ -16,6 +16,7 @@ import {
   Users,
   Wallet,
   WalletCards,
+  X,
 } from 'lucide-react';
 import { enablePushForCurrentDevice, getOrCreateDeviceKey } from '@/lib/push-client';
 import {
@@ -40,7 +41,6 @@ export default function AppHeader({ session }: { session: Session | null }) {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState('');
-  const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!session) return;
@@ -85,13 +85,19 @@ export default function AppHeader({ session }: { session: Session | null }) {
 
   useEffect(() => {
     if (!notifOpen) return;
-    const onDocClick = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setNotifOpen(false);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [notifOpen]);
 
   const handleToggleNotif = async () => {
@@ -188,12 +194,14 @@ export default function AppHeader({ session }: { session: Session | null }) {
           <div className="app-header-right">
             {session ? (
               <>
-                <div className="notif-anchor" ref={dropdownRef}>
+                <div className="notif-anchor">
                   <button
                     type="button"
                     className={`icon-pill-btn ${unreadCount > 0 ? 'has-unread' : ''}`}
                     onClick={handleToggleNotif}
                     aria-label="การแจ้งเตือน"
+                    aria-expanded={notifOpen}
+                    aria-haspopup="dialog"
                     title="การแจ้งเตือน"
                   >
                     {pushEnabled ? <BellRing size={17} /> : <Bell size={17} />}
@@ -201,78 +209,6 @@ export default function AppHeader({ session }: { session: Session | null }) {
                       <span className="notif-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
                     )}
                   </button>
-
-                  {notifOpen && (
-                    <div className="notif-popover card">
-                      <div className="notif-popover-head">
-                        <strong>การแจ้งเตือน</strong>
-                        {unreadCount > 0 && (
-                          <button
-                            type="button"
-                            className="link-btn"
-                            onClick={handleMarkAllRead}
-                          >
-                            <CheckCheck size={14} /> อ่านทั้งหมด
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="notif-push-bar">
-                        <div className="notif-push-info">
-                          <span>{pushEnabled ? 'เปิด Push บนเครื่องนี้แล้ว' : 'รับแจ้งเตือนเด้งทันทีบนมือถือ'}</span>
-                        </div>
-                        <button
-                          type="button"
-                          className={`btn btn-xs ${pushEnabled ? 'secondary' : 'primary'}`}
-                          onClick={handleEnablePush}
-                          disabled={pushBusy}
-                        >
-                          {pushBusy ? '...' : pushEnabled ? 'ซิงก์เครื่องนี้' : 'เปิด Push'}
-                        </button>
-                      </div>
-
-                      {pushMessage && <p className="notif-status-msg">{pushMessage}</p>}
-
-                      <div className="notif-list">
-                        {loadingNotif ? (
-                          <div className="notif-empty">กำลังโหลด...</div>
-                        ) : notifications.length === 0 ? (
-                          <div className="notif-empty">ยังไม่มีการแจ้งเตือนใหม่</div>
-                        ) : (
-                          notifications.slice(0, 15).map((item) => (
-                            <Link
-                              key={item.id}
-                              href={item.url || '/history'}
-                              className={`notif-item ${item.readAt ? '' : 'unread'}`}
-                              onClick={() => {
-                                if (!item.readAt) {
-                                  markNotificationsRead([item.id]).catch(() => undefined);
-                                  setUnreadCount((c) => Math.max(0, c - 1));
-                                  setNotifications((prev) =>
-                                    prev.map((n) =>
-                                      n.id === item.id
-                                        ? { ...n, readAt: new Date().toISOString() }
-                                        : n
-                                    )
-                                  );
-                                }
-                                setNotifOpen(false);
-                              }}
-                            >
-                              <div className="notif-item-title">{item.title}</div>
-                              <div className="notif-item-body">{item.body}</div>
-                              <div className="notif-item-time">
-                                {new Date(item.createdAt).toLocaleString('th-TH', {
-                                  dateStyle: 'short',
-                                  timeStyle: 'short',
-                                })}
-                              </div>
-                            </Link>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <span className={`role-badge role-${session.role}`}>
@@ -301,6 +237,106 @@ export default function AppHeader({ session }: { session: Session | null }) {
           </div>
         </div>
       </header>
+
+      {session && notifOpen && (
+        <div
+          className="modal-backdrop notif-modal-backdrop no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="การแจ้งเตือน"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setNotifOpen(false);
+            }
+          }}
+        >
+          <div className="notif-modal card">
+            <div className="notif-modal-head">
+              <div className="notif-modal-title-wrap">
+                <span className="notif-modal-icon" aria-hidden="true">
+                  {pushEnabled ? <BellRing size={16} /> : <Bell size={16} />}
+                </span>
+                <h3>การแจ้งเตือน</h3>
+                {unreadCount > 0 && <span className="notif-head-pill">{unreadCount} ใหม่</span>}
+              </div>
+              <div className="notif-modal-head-actions">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={handleMarkAllRead}
+                  >
+                    <CheckCheck size={14} /> อ่านทั้งหมด
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="notif-close-btn"
+                  onClick={() => setNotifOpen(false)}
+                  aria-label="ปิดหน้าต่างแจ้งเตือน"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="notif-push-bar">
+              <div className="notif-push-info">
+                <span>{pushEnabled ? 'เปิด Push บนเครื่องนี้แล้ว' : 'รับแจ้งเตือนเด้งทันทีบนมือถือ'}</span>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-xs ${pushEnabled ? 'secondary' : 'primary'}`}
+                onClick={handleEnablePush}
+                disabled={pushBusy}
+              >
+                {pushBusy ? '...' : pushEnabled ? 'ซิงก์เครื่องนี้' : 'เปิด Push'}
+              </button>
+            </div>
+
+            {pushMessage && <p className="notif-status-msg">{pushMessage}</p>}
+
+            <div className="notif-list">
+              {loadingNotif ? (
+                <div className="notif-empty">กำลังโหลด...</div>
+              ) : notifications.length === 0 ? (
+                <div className="notif-empty">ยังไม่มีการแจ้งเตือนใหม่</div>
+              ) : (
+                notifications.slice(0, 15).map((item) => (
+                  <Link
+                    key={item.id}
+                    href={item.url || '/history'}
+                    className={`notif-item ${item.readAt ? '' : 'unread'}`}
+                    onClick={() => {
+                      if (!item.readAt) {
+                        markNotificationsRead([item.id]).catch(() => undefined);
+                        setUnreadCount((c) => Math.max(0, c - 1));
+                        setNotifications((prev) =>
+                          prev.map((n) =>
+                            n.id === item.id
+                              ? { ...n, readAt: new Date().toISOString() }
+                              : n
+                          )
+                        );
+                      }
+                      setNotifOpen(false);
+                    }}
+                  >
+                    <div className="notif-item-title">{item.title}</div>
+                    <div className="notif-item-body">{item.body}</div>
+                    <div className="notif-item-time">
+                      {new Date(item.createdAt).toLocaleString('th-TH', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </div>
+                  </Link>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {session && (
         <nav className="mobile-tabbar no-print" aria-label="เมนูมือถือ">
