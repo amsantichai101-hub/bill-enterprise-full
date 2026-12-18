@@ -87,6 +87,12 @@ export function todayString(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+export function isBillCollectionOpen(
+  bill: Pick<BillState, 'isCollectionOpen'> | null | undefined
+): boolean {
+  return bill?.isCollectionOpen !== false;
+}
+
 export function newBlankBill(defaultOwnerName = ''): BillState {
   return {
     name: '',
@@ -94,10 +100,43 @@ export function newBlankBill(defaultOwnerName = ''): BillState {
     ownerName: defaultOwnerName,
     promptPayNumber: '',
     status: 'draft',
+    isCollectionOpen: true,
     people: [],
     items: [],
     attachedImage: '',
     settings: { ...DEFAULT_BILL_SETTINGS },
+  };
+}
+
+export function buildRollForwardBill(
+  source: BillState,
+  lockedOwnerName?: string,
+  today = todayString()
+): BillState {
+  const baseName = (source.name || '').replace(/\s*-\s*ต่อรอบ\s*\d{4}-\d{2}-\d{2}\s*$/u, '').trim();
+  return {
+    name: baseName ? `${baseName} - ต่อรอบ ${today}` : `บิลใหม่ ${today}`,
+    eventDate: today,
+    ownerName: lockedOwnerName ?? source.ownerName ?? '',
+    promptPayNumber: source.promptPayNumber ?? '',
+    status: 'draft',
+    isCollectionOpen: true,
+    attachedImage: '',
+    settings: {
+      ...DEFAULT_BILL_SETTINGS,
+      ...(source.settings ?? {}),
+    },
+    people: (source.people ?? []).map((p) => ({
+      ...p,
+      isPaid: false,
+      paymentStatus: 'unpaid',
+      paidAt: undefined,
+      lastRemindedAt: undefined,
+    })),
+    items: (source.items ?? []).map((item) => ({
+      ...item,
+      participantIds: [...(item.participantIds ?? [])],
+    })),
   };
 }
 
@@ -273,6 +312,7 @@ export function normalizeImportedBill(raw: unknown, lockedOwnerName?: string): B
     status: BILL_STATUSES.includes(source.status as BillStatus)
       ? (source.status as BillStatus)
       : 'draft',
+    isCollectionOpen: source.isCollectionOpen !== false,
     attachedImage: typeof source.attachedImage === 'string' ? source.attachedImage : '',
     settings: parsedSettings,
     people: peopleList,

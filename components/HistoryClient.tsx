@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { CheckCircle2, PlusCircle, QrCode, Trash2, Wallet, WalletCards, X } from 'lucide-react';
-import { STATUS_LABELS } from '@/lib/bill-helpers';
+import { CheckCircle2, Eye, EyeOff, PlusCircle, QrCode, Trash2, Wallet, WalletCards, X } from 'lucide-react';
+import { isBillCollectionOpen, STATUS_LABELS } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { normalizeMemberName } from '@/lib/rbac';
-import { deleteBill } from '@/lib/repo';
+import { deleteBill, setBillCollectionOpen } from '@/lib/repo';
 import { BillListItem, Session } from '@/lib/types';
 import { fmt } from '@/lib/utils';
 
@@ -32,12 +32,45 @@ export default function HistoryClient({
   const [items, setItems] = useState<BillListItem[]>(initialBills);
   const [confirmTarget, setConfirmTarget] = useState<{ id: string; name: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(initialError);
 
   useEffect(() => {
     setItems(initialBills);
   }, [initialBills]);
+
+  const handleToggleCollection = async (item: BillListItem) => {
+    const currentlyOpen = item.is_collection_open && isBillCollectionOpen(item.data);
+    const nextOpen = !currentlyOpen;
+    setError('');
+    setNotice('');
+    setTogglingId(item.id);
+    try {
+      const res = await setBillCollectionOpen(item.id, nextOpen);
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? {
+                ...row,
+                is_collection_open: res.isCollectionOpen,
+                data: row.data ? { ...row.data, isCollectionOpen: res.isCollectionOpen } : res.bill,
+              }
+            : row
+        )
+      );
+      setNotice(
+        res.isCollectionOpen
+          ? `เปิดรับยอดบิล "${item.name}" แล้ว (แสดงในรายการค้างจ่ายตามปกติ)`
+          : `ปิดรับยอดชั่วคราวบิล "${item.name}" แล้ว (ซ่อนจากรายการค้างจ่าย)`
+      );
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนสถานะการรับยอดได้');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const executeDelete = async () => {
     if (!confirmTarget) return;
@@ -114,6 +147,7 @@ export default function HistoryClient({
 
           {items.map((item) => {
             const isCompleted = item.status === 'paid';
+            const collectionOpen = item.is_collection_open && isBillCollectionOpen(item.data);
             const owner = item.owner_name || '-';
 
             let myShare: { amount: number; isPaid: boolean } | null = null;
@@ -132,7 +166,7 @@ export default function HistoryClient({
 
             return (
               <div
-                className={`list-card card ${isCompleted ? 'list-card-paid' : ''}`}
+                className={`list-card card ${isCompleted ? 'list-card-paid' : ''} ${!collectionOpen ? 'list-card-closed' : ''}`}
                 key={item.id}
                 style={{ position: 'relative' }}
               >
@@ -156,6 +190,11 @@ export default function HistoryClient({
                       <span className={`relation-pill relation-${item.access.relation}`}>
                         {RELATION_LABELS[item.access.relation]}
                       </span>
+                      {!collectionOpen && (
+                        <span className="status-chip chip-closed-mini">
+                          <EyeOff size={11} /> ปิดรับยอด
+                        </span>
+                      )}
                     </div>
                     <p className="muted">วันที่: {item.event_date || '-'} • เจ้าของบิล: {owner}</p>
                     <p className="muted">
@@ -163,12 +202,19 @@ export default function HistoryClient({
                       <strong className={isCompleted ? 'text-paid' : ''}>
                         {STATUS_LABELS[item.status] || item.status}
                       </strong>
+                      {!collectionOpen ? ' • ซ่อนจากรายการค้างจ่าย' : ''}
                     </p>
 
                     {myShare && (
-                      <div className={`my-share-inline ${myShare.isPaid ? 'paid' : 'unpaid'}`}>
+                      <div
+                        className={`my-share-inline ${
+                          myShare.isPaid ? 'paid' : !collectionOpen ? 'paused' : 'unpaid'
+                        }`}
+                      >
                         <span>ยอดของคุณ: <strong>{fmt(myShare.amount)}</strong></span>
-                        <span>• {myShare.isPaid ? 'จ่ายแล้ว' : 'รอโอน'}</span>
+                        <span>
+                          • {myShare.isPaid ? 'จ่ายแล้ว' : !collectionOpen ? 'ยังไม่เปิดรับยอด' : 'รอโอน'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -194,6 +240,29 @@ export default function HistoryClient({
                       </>
                     )}
                   </Link>
+
+                  {item.access.canEdit && (
+                    <button
+                      type="button"
+                      className={`btn ${collectionOpen ? 'secondary' : 'accent'}`}
+                      disabled={togglingId === item.id}
+                      onClick={() => handleToggleCollection(item)}
+                      title={
+                        collectionOpen
+                          ? 'ปิดรับยอดชั่วคราวเพื่อซ่อนจากรายการค้างจ่าย'
+                          : 'เปิดรับยอดเพื่อให้แสดงในรายการค้างจ่าย'
+                      }
+                    >
+                      {collectionOpen ? <EyeOff size={15} /> : <Eye size={15} />}
+                      <span>
+                        {togglingId === item.id
+                          ? 'กำลังอัปเดต...'
+                          : collectionOpen
+                            ? 'ปิดรับยอด'
+                            : 'เปิดรับยอด'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

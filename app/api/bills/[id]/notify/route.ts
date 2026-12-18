@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isBillCollectionOpen } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { extractBillOwnerName, normalizeMemberName } from '@/lib/rbac';
 import { getBillDetailForSession } from '@/lib/server/bills-repo';
@@ -42,6 +43,12 @@ export async function POST(
     }
 
     const bill = billRes.bill;
+    if (!isBillCollectionOpen(bill)) {
+      return NextResponse.json(
+        { error: 'บิลนี้ปิดรับยอดชั่วคราวอยู่ (ยังไม่พร้อมเก็บ) กรุณาเปิดรับยอดก่อนส่งแจ้งเตือน' },
+        { status: 400 }
+      );
+    }
     const ownerNorm = normalizeMemberName(extractBillOwnerName(bill));
     const calc = calculateBill(bill);
     const now = new Date().toISOString();

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  EyeOff,
   Image as ImageIcon,
   QrCode,
   Sparkles,
@@ -20,6 +21,7 @@ interface MyBillHighlightProps {
   billName: string;
   ownerName?: string;
   promptPayNumber?: string;
+  isCollectionOpen?: boolean;
   person: Person;
   row: PersonBreakdown;
   slips: PaymentSlipRecord[];
@@ -33,6 +35,7 @@ export default function MyBillHighlight({
   billName,
   ownerName,
   promptPayNumber,
+  isCollectionOpen = true,
   person,
   row,
   slips,
@@ -44,7 +47,9 @@ export default function MyBillHighlight({
   const [copied, setCopied] = useState(false);
   const isPaid = Boolean(person.isPaid);
   const qrSrc =
-    !isPaid && row.total > 0 ? buildLocalQrProxyPath(promptPayNumber, row.total) : null;
+    isCollectionOpen && !isPaid && row.total > 0
+      ? buildLocalQrProxyPath(promptPayNumber, row.total)
+      : null;
 
   const copyAmount = async () => {
     try {
@@ -63,9 +68,19 @@ export default function MyBillHighlight({
           <Sparkles size={14} />
           <span>ยอดของคุณในบิลนี้ • {person.name}</span>
         </div>
-        <span className={`status-chip ${isPaid ? 'chip-paid' : 'chip-pending'}`}>
-          {isPaid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-          <span>{isPaid ? 'จ่ายแล้ว' : 'รอชำระเงิน'}</span>
+        <span
+          className={`status-chip ${
+            isPaid ? 'chip-paid' : !isCollectionOpen ? 'chip-closed' : 'chip-pending'
+          }`}
+        >
+          {isPaid ? (
+            <CheckCircle2 size={14} />
+          ) : !isCollectionOpen ? (
+            <EyeOff size={14} />
+          ) : (
+            <Clock size={14} />
+          )}
+          <span>{isPaid ? 'จ่ายแล้ว' : !isCollectionOpen ? 'ยังไม่เปิดรับยอด' : 'รอชำระเงิน'}</span>
         </span>
       </div>
 
@@ -91,7 +106,7 @@ export default function MyBillHighlight({
           </p>
 
           <div className="my-highlight-actions">
-            {billId && (
+            {billId && (isCollectionOpen || isPaid) && (
               <>
                 <button
                   type="button"
@@ -136,7 +151,13 @@ export default function MyBillHighlight({
             )}
           </div>
 
-          {!isPaid && (
+          {!isPaid && !isCollectionOpen && (
+            <p className="my-highlight-hint">
+              เจ้าของบิลยังปิดรับยอดชั่วคราว (อาจอยู่ระหว่างปรับยอด) ระบบจะเปิดให้สแกนจ่ายเมื่อพร้อมรับยอดครับ
+            </p>
+          )}
+
+          {!isPaid && isCollectionOpen && (
             <p className="my-highlight-hint">
               เมื่ออัปโหลดสลิป ระบบจะแจ้งเตือนเจ้าของบิลและอัปเดตสถานะเป็น <strong>จ่ายแล้ว</strong> ทันที
             </p>
@@ -152,6 +173,11 @@ export default function MyBillHighlight({
               <QrCode size={14} />
               <span>สแกน PromptPay ({promptPayNumber})</span>
             </div>
+          </div>
+        ) : !isPaid && !isCollectionOpen ? (
+          <div className="my-highlight-qr-empty">
+            <EyeOff size={28} />
+            <span>ยังไม่เปิดรับยอด</span>
           </div>
         ) : !isPaid ? (
           <div className="my-highlight-qr-empty">

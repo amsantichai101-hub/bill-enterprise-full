@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isBillCollectionOpen } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import {
   canReviewPaymentSlip,
@@ -210,6 +211,12 @@ export async function uploadPaymentSlipForSession(input: {
   }
 
   const bill = billRes.bill;
+  if (!isBillCollectionOpen(bill) && !billRes.access.canEdit) {
+    return {
+      status: 400,
+      error: 'บิลนี้ยังปิดรับยอดอยู่ กรุณารอเจ้าของบิลเปิดรับยอดก่อนแนบสลิป',
+    };
+  }
   const person = bill.people.find((p) => p.id === personId);
   if (!person) {
     return { status: 404, error: 'ไม่พบรายชื่อผู้เข้าร่วมในบิลนี้' };

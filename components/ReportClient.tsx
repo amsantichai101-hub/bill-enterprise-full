@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Clock, QrCode } from 'lucide-react';
+import { CheckCircle2, Clock, EyeOff, QrCode } from 'lucide-react';
+import { isBillCollectionOpen } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { normalizeMemberName } from '@/lib/rbac';
 import { BillListItem, Session } from '@/lib/types';
@@ -34,12 +35,18 @@ export default function ReportClient({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
   const [selectedMember, setSelectedMember] = useState('all');
 
+  const closedBillsCount = useMemo(
+    () => initialBills.filter((bill) => !bill.is_collection_open || !isBillCollectionOpen(bill.data)).length,
+    [initialBills]
+  );
+
   const allMemberItems = useMemo(() => {
     const items: MemberReportItem[] = [];
 
     for (const bill of initialBills) {
       const state = bill.data;
       if (!state || !state.people) continue;
+      if (!bill.is_collection_open || !isBillCollectionOpen(state)) continue;
 
       const billDate = new Date(bill.event_date || bill.created_at);
       const result = calculateBill(state);
@@ -127,6 +134,14 @@ export default function ReportClient({
         </section>
 
         {initialError && <p className="message error">{initialError}</p>}
+        {closedBillsCount > 0 && (
+          <div className="collection-paused-banner" role="status">
+            <EyeOff size={17} />
+            <span>
+              มีบิลที่ปิดรับยอดชั่วคราวอยู่ <strong>{closedBillsCount} บิล</strong> (ยังไม่แสดงหรือรวมยอดในรายการค้างชำระ)
+            </span>
+          </div>
+        )}
 
         <div className="kpi-grid">
           <div className="card kpi-card">

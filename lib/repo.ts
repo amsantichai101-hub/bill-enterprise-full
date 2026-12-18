@@ -131,6 +131,19 @@ export async function deleteBill(id: string): Promise<void> {
   });
 }
 
+export async function setBillCollectionOpen(
+  id: string,
+  isCollectionOpen: boolean
+): Promise<{ id: string; isCollectionOpen: boolean; bill: BillState }> {
+  return requestJson<{ id: string; isCollectionOpen: boolean; bill: BillState }>(
+    `/api/bills/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isCollectionOpen }),
+    }
+  );
+}
+
 export async function listMembers(): Promise<{ members: MemberRecord[]; storage: 'supabase' | 'local' }> {
   return requestJson<{ members: MemberRecord[]; storage: 'supabase' | 'local' }>('/api/members', {
     cache: 'no-store',

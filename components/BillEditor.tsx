@@ -6,9 +6,11 @@ import {
   BellRing,
   CheckCircle2,
   ClipboardPaste,
+  EyeOff,
   FileJson,
   Image as ImageIcon,
   Printer,
+  RefreshCw,
   Send,
   Trash2,
   Upload,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   BILL_STATUSES,
+  buildRollForwardBill,
   CATEGORIES,
   CATEGORY_LABELS,
   downloadBlob,
@@ -23,6 +26,7 @@ import {
   DRINK_TIERS,
   emptyItem,
   emptyPerson,
+  isBillCollectionOpen,
   newBlankBill,
   normalizeImportedBill,
   parseBillJsonText,
@@ -31,7 +35,6 @@ import {
   SPLIT_MODE_LABELS,
   SPLIT_MODES,
   STATUS_LABELS,
-  todayString,
 } from '@/lib/bill-helpers';
 import { calculateBill, getNetItemTotal } from '@/lib/calc';
 import { exportDetailedPng, exportSummaryPng } from '@/lib/export-canvas';
@@ -57,8 +60,11 @@ import {
 } from '@/lib/types';
 import { clone, fmt } from '@/lib/utils';
 import MyBillHighlight from './MyBillHighlight';
+import RollForwardModal from './RollForwardModal';
 import ShareButton from './ShareButton';
 import SlipViewerModal from './SlipViewerModal';
+
+const EMPTY_SLIPS: PaymentSlipRecord[] = [];
 
 interface BillEditorProps {
   initialState?: BillState;
@@ -77,14 +83,14 @@ export default function BillEditor({
   lockedOwnerName,
   currentUserName,
   canReviewSlips = false,
-  initialSlips = [],
+  initialSlips,
 }: BillEditorProps) {
   const router = useRouter();
   const [state, setState] = useState<BillState>(() => {
     if (initialState) return clone(initialState);
     return newBlankBill(lockedOwnerName || '');
   });
-  const [slips, setSlips] = useState<PaymentSlipRecord[]>(initialSlips);
+  const [slips, setSlips] = useState<PaymentSlipRecord[]>(() => initialSlips ?? EMPTY_SLIPS);
   const [activeSlip, setActiveSlip] = useState<PaymentSlipRecord | null>(null);
   const [directoryNames, setDirectoryNames] = useState<Array<{ name: string; pushEnabled: boolean }>>([]);
 
@@ -99,6 +105,7 @@ export default function BillEditor({
   const [pasteJsonOpen, setPasteJsonOpen] = useState(false);
   const [pasteJsonText, setPasteJsonText] = useState('');
   const [pasteJsonError, setPasteJsonError] = useState('');
+  const [rollForwardOpen, setRollForwardOpen] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [exportingImage, setExportingImage] = useState(false);
@@ -113,7 +120,9 @@ export default function BillEditor({
   }, [initialState]);
 
   useEffect(() => {
-    setSlips(initialSlips);
+    if (initialSlips !== undefined) {
+      setSlips(initialSlips);
+    }
   }, [initialSlips]);
 
   useEffect(() => {
@@ -124,6 +133,7 @@ export default function BillEditor({
   }, [isReadOnly]);
 
   const result = useMemo(() => calculateBill(state), [state]);
+  const collectionOpen = isBillCollectionOpen(state);
 
   const currentUserMatch = useMemo(() => {
     if (!currentUserName) return null;
@@ -193,6 +203,7 @@ export default function BillEditor({
     const saved = await saveBill(payload);
     const merged: BillState = { ...state, ...saved.bill, id: saved.id };
     setState(merged);
+    router.refresh();
     return merged;
   };
 
@@ -231,6 +242,10 @@ export default function BillEditor({
   };
 
   const onSaveAndSend = async () => {
+    if (!collectionOpen) {
+      setErrorMsg('บิลนี้ปิดรับยอดชั่วคราวอยู่ กรุณาเปิดรับยอดในหัวข้อ "ข้อมูลบิล" ก่อนส่งบิลหาสมาชิก');
+      return;
+    }
     setErrorMsg('');
     setMessage('');
     setNotifying('bill_sent');
@@ -396,17 +411,14 @@ export default function BillEditor({
     }
   };
 
-  const onRollForward = () => {
-    const next = clone(state);
-    delete next.id;
-    next.eventDate = todayString();
-    next.status = 'draft';
-    if (lockedOwnerName) next.ownerName = lockedOwnerName;
-    next.name = state.name ? `${state.name} - ต่อรอบ ${todayString()}` : `บิลใหม่ ${todayString()}`;
-    next.people = next.people.map((p) => ({ ...p, isPaid: false, paymentStatus: 'unpaid', paidAt: undefined }));
+  const onRollForwardSelect = (source: BillState, sourceLabel: string) => {
+    const next = buildRollForwardBill(source, lockedOwnerName);
     setState(next);
-    setSlips([]);
-    setMessage('สร้างร่างบิลใหม่จากข้อมูลเดิมแล้ว (Roll Forward)');
+    setSlips(EMPTY_SLIPS);
+    setRollForwardOpen(false);
+    setMessage(
+      `นำข้อมูลจากบิล "${sourceLabel || source.name || 'ต้นแบบ'}" มากรอกอัตโนมัติแล้ว (${next.people.length} คน, ${next.items.length} รายการ • รีเซ็ตสถานะจ่ายแล้ว)`
+    );
     setErrorMsg('');
   };
 
@@ -490,6 +502,7 @@ export default function BillEditor({
             billName={state.name || 'บิลค่าใช้จ่าย'}
             ownerName={state.ownerName}
             promptPayNumber={state.promptPayNumber}
+            isCollectionOpen={collectionOpen}
             person={currentUserMatch.person}
             row={currentUserMatch.row}
             slips={slipsByPersonId.get(currentUserMatch.person.id) || []}
@@ -497,6 +510,15 @@ export default function BillEditor({
             onUploadSlip={handleUploadSlip}
             onOpenSlip={(slip) => setActiveSlip(slip)}
           />
+        )}
+
+        {!collectionOpen && (
+          <div className="collection-paused-banner no-print" role="status">
+            <EyeOff size={18} />
+            <span>
+              <strong>ปิดรับยอดชั่วคราว (ยังไม่พร้อมเก็บ):</strong> บิลนี้ถูกซ่อนจากรายการค้างจ่าย (บิลรวมของฉัน &amp; รวมบิลเรียกเก็บ) และจะไม่ส่งแจ้งเตือนจนกว่าจะเปิดรับยอด
+            </span>
+          </div>
         )}
 
         <div className="hero card no-print" id="bill-details-section">
@@ -519,21 +541,24 @@ export default function BillEditor({
           <div className="responsive-actions">
             {!isReadOnly && (
               <button
-                className="btn primary full-width"
+                className={`btn ${collectionOpen ? 'primary' : 'secondary'} full-width`}
                 onClick={onSaveAndSend}
-                disabled={saving || notifying !== null}
+                disabled={saving || notifying !== null || !collectionOpen}
                 type="button"
+                title={!collectionOpen ? 'เปิดรับยอดก่อนจึงจะส่งบิลหาสมาชิกได้' : undefined}
               >
                 <Send size={16} />
                 <span>
-                  {notifying === 'bill_sent'
-                    ? 'กำลังบันทึกและส่งแจ้งเตือน...'
-                    : 'บันทึกและส่งบิลหาสมาชิก'}
+                  {!collectionOpen
+                    ? 'ปิดรับยอดอยู่ (เปิดรับยอดก่อนส่งบิล)'
+                    : notifying === 'bill_sent'
+                      ? 'กำลังบันทึกและส่งแจ้งเตือน...'
+                      : 'บันทึกและส่งบิลหาสมาชิก'}
                 </span>
               </button>
             )}
 
-            {!isReadOnly && state.id && unpaidCount > 0 && (
+            {!isReadOnly && state.id && unpaidCount > 0 && collectionOpen && (
               <button
                 className="btn accent full-width"
                 onClick={onFollowUp}
@@ -551,12 +576,12 @@ export default function BillEditor({
 
             {!isReadOnly && (
               <button
-                className="btn secondary half-width"
+                className={`btn ${collectionOpen ? 'secondary' : 'primary'} half-width`}
                 onClick={onSave}
                 disabled={saving || notifying !== null}
                 type="button"
               >
-                {saving ? 'กำลังบันทึก...' : mode === 'create' ? 'บันทึกร่าง' : 'บันทึกแก้ไข'}
+                {saving ? 'กำลังบันทึก...' : !state.id ? 'บันทึกร่าง' : 'บันทึกแก้ไข'}
               </button>
             )}
 
@@ -589,8 +614,13 @@ export default function BillEditor({
             </button>
 
             {!isReadOnly && (
-              <button className="btn secondary half-width" onClick={onRollForward} type="button">
-                Roll Forward
+              <button
+                className="btn secondary half-width"
+                onClick={() => setRollForwardOpen(true)}
+                type="button"
+              >
+                <RefreshCw size={15} />
+                <span>Roll Forward</span>
               </button>
             )}
 
@@ -776,7 +806,29 @@ export default function BillEditor({
                 />
               </label>
 
-              <div />
+              <div className="collection-toggle-field">
+                <span className="collection-toggle-label">การแสดงในรายการค้างจ่าย</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={collectionOpen}
+                  disabled={isReadOnly}
+                  className={`collection-switch-card ${collectionOpen ? 'is-open' : 'is-closed'}`}
+                  onClick={() => setState((prev) => ({ ...prev, isCollectionOpen: !isBillCollectionOpen(prev) }))}
+                >
+                  <div className="collection-switch-copy">
+                    <strong>{collectionOpen ? 'เปิดรับยอด' : 'ปิดรับยอดชั่วคราว'}</strong>
+                    <span>
+                      {collectionOpen
+                        ? 'แสดงในรายการค้างจ่ายและแจ้งเตือนได้'
+                        : 'ซ่อนจากรายการค้างจ่าย (ยังคิดไม่เสร็จ)'}
+                    </span>
+                  </div>
+                  <span className={`apple-switch-track ${collectionOpen ? 'on' : 'off'}`} aria-hidden="true">
+                    <span className="apple-switch-thumb" />
+                  </span>
+                </button>
+              </div>
 
               <label>
                 <span>ภาษี (%)</span>
@@ -1599,6 +1651,13 @@ export default function BillEditor({
           busy={reviewingSlip}
           onClose={() => setActiveSlip(null)}
           onReview={handleReviewSlip}
+        />
+
+        <RollForwardModal
+          open={rollForwardOpen}
+          currentBill={state}
+          onClose={() => setRollForwardOpen(false)}
+          onSelectBill={onRollForwardSelect}
         />
 
         {pasteJsonOpen && (

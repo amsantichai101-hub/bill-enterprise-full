@@ -6,6 +6,8 @@ import { getBillDetailForSession } from '@/lib/server/bills-repo';
 import { getServerSession } from '@/lib/server/session';
 import { listSlipsForBill } from '@/lib/server/slips-store';
 
+export const dynamic = 'force-dynamic';
+
 export default async function BillViewPage({
   params,
 }: {

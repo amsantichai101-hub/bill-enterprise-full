@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { BellRing, CheckCircle2, QrCode } from 'lucide-react';
+import { BellRing, CheckCircle2, EyeOff, QrCode } from 'lucide-react';
+import { isBillCollectionOpen } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { buildLocalQrProxyPath } from '@/lib/promptpay';
 import { normalizeMemberName } from '@/lib/rbac';
@@ -47,12 +48,18 @@ export default function CombineClient({
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState(initialError);
 
+  const closedOwnedCount = useMemo(
+    () => ownedBills.filter((bill) => !bill.is_collection_open || !isBillCollectionOpen(bill.data)).length,
+    [ownedBills]
+  );
+
   const allPendingItems = useMemo(() => {
     const items: PendingDebtItem[] = [];
 
     for (const bill of ownedBills) {
       const state = bill.data;
       if (!state || !state.people) continue;
+      if (!bill.is_collection_open || !isBillCollectionOpen(state)) continue;
 
       const ownerNorm = normalizeMemberName(bill.owner_name || state.ownerName);
       const result = calculateBill(state);
@@ -179,6 +186,17 @@ export default function CombineClient({
 
         {statusMsg && <p className="message success">{statusMsg}</p>}
         {errorMsg && <p className="message error">{errorMsg}</p>}
+        {closedOwnedCount > 0 && (
+          <div className="collection-paused-banner" role="status">
+            <EyeOff size={17} />
+            <span>
+              ซ่อนบิลที่ปิดรับยอดชั่วคราวไว้ <strong>{closedOwnedCount} บิล</strong> (ไม่รวมในรายการค้างจ่าย) •{' '}
+              <Link href="/history" className="link-inline">
+                เปิดรับยอดได้ที่หน้าประวัติบิล
+              </Link>
+            </span>
+          </div>
+        )}
 
         <div className="kpi-grid">
           <div className="card kpi-card kpi-pending">

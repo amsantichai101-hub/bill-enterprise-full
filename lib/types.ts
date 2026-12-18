@@ -46,6 +46,7 @@ export interface BillState {
   ownerName?: string;
   promptPayNumber?: string;
   status?: BillStatus;
+  isCollectionOpen?: boolean;
   sentAt?: string;
   people: Person[];
   items: Item[];
@@ -108,6 +109,7 @@ export interface BillListItem {
   created_at: string;
   owner_name: string | null;
   status: BillStatus;
+  is_collection_open: boolean;
   promptpay_number: string | null;
   data: BillState | null;
   access: BillAccess;

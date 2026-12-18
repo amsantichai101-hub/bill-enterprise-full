@@ -8,6 +8,7 @@ import {
   PublicBillOption,
   Session,
 } from '@/lib/types';
+import { isBillCollectionOpen } from '@/lib/bill-helpers';
 import { checkBillSavePermission, getBillAccess } from '@/lib/rbac';
 import { formatSupabaseError, getServerSupabase } from '@/lib/server/supabase';
 
@@ -61,6 +62,7 @@ export async function listBillsForSession(session: Session): Promise<BillListIte
       created_at: String(row.created_at),
       owner_name: row.owner_name ? String(row.owner_name) : row.data?.ownerName || null,
       status: asBillStatus(row.status || row.data?.status),
+      is_collection_open: isBillCollectionOpen(row.data as BillState | null),
       promptpay_number: row.promptpay_number
         ? String(row.promptpay_number)
         : row.data?.promptPayNumber || null,
@@ -141,6 +143,7 @@ async function loadRawBillDetail(id: string): Promise<BillState | null> {
         eventDate: billRes.data.event_date || snapshot.eventDate || '',
         ownerName: billRes.data.owner_name || snapshot.ownerName || '',
         status: asBillStatus(billRes.data.status || snapshot.status),
+        isCollectionOpen: isBillCollectionOpen(snapshot),
         promptPayNumber: billRes.data.promptpay_number || snapshot.promptPayNumber || '',
         people: snapshot.people?.length ? snapshot.people : mappedPeople,
         items: snapshot.items?.length ? snapshot.items : mappedItems,
@@ -151,6 +154,7 @@ async function loadRawBillDetail(id: string): Promise<BillState | null> {
         eventDate: billRes.data.event_date ? String(billRes.data.event_date) : '',
         ownerName: billRes.data.owner_name ? String(billRes.data.owner_name) : '',
         status: asBillStatus(billRes.data.status),
+        isCollectionOpen: true,
         promptPayNumber: billRes.data.promptpay_number ? String(billRes.data.promptpay_number) : '',
         people: mappedPeople,
         items: mappedItems,
@@ -246,6 +250,7 @@ export async function saveBillForSession(
         : (input.ownerName ?? '').trim(),
     promptPayNumber: (input.promptPayNumber ?? '').trim(),
     status: asBillStatus(input.status),
+    isCollectionOpen: input.isCollectionOpen !== false,
     people: (input.people ?? []).map((p) => ({
       ...p,
       name: p.name.trim(),
@@ -382,6 +387,42 @@ export async function saveBillForSession(
 
   const access = getBillAccess(session, sanitized);
   return { status: 200, id: billId, bill: sanitized, access };
+}
+
+export async function setBillCollectionOpenForSession(
+  session: Session,
+  id: string,
+  isCollectionOpen: boolean
+): Promise<
+  | { status: 200; id: string; isCollectionOpen: boolean; bill: BillState }
+  | { status: 403 | 404; error: string }
+> {
+  const existing = await loadRawBillDetail(id);
+  if (!existing) {
+    return { status: 404, error: 'ไม่พบบิลที่ต้องการอัปเดต' };
+  }
+
+  const access = getBillAccess(session, existing);
+  if (!access.canEdit) {
+    return { status: 403, error: 'เปลี่ยนสถานะการรับยอดได้เฉพาะเจ้าของบิลหรือแอดมินเท่านั้น' };
+  }
+
+  const nextBill: BillState = {
+    ...existing,
+    isCollectionOpen,
+  };
+
+  const supabase = getServerSupabase();
+  const { error } = await supabase
+    .from('bills')
+    .update({ data: nextBill })
+    .eq('id', id);
+
+  if (error) {
+    throw new Error(`[Toggle Bill Collection] ${formatSupabaseError(error, 'ไม่สามารถอัปเดตสถานะการรับยอดได้')}`);
+  }
+
+  return { status: 200, id, isCollectionOpen, bill: nextBill };
 }
 
 export async function deleteBillForSession(
