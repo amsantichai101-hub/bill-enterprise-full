@@ -4,6 +4,8 @@ import BillEditor from '@/components/BillEditor';
 import { canCreateBill } from '@/lib/rbac';
 import { getServerSession } from '@/lib/server/session';
 
+export const dynamic = 'force-dynamic';
+
 export default async function CreateBillPage() {
   const session = await getServerSession();
   if (!session) {
@@ -36,6 +38,7 @@ export default async function CreateBillPage() {
 
   return (
     <BillEditor
+      key="create-new-bill"
       mode="create"
       lockedOwnerName={session.role === 'member' ? session.memberName : undefined}
       currentUserName={session.role === 'member' ? session.memberName : undefined}

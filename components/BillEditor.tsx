@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
+  ClipboardPaste,
+  FileJson,
   Image as ImageIcon,
   Printer,
   Send,
@@ -12,7 +14,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { demoState } from '@/data/demo';
 import {
   BILL_STATUSES,
   CATEGORIES,
@@ -24,7 +25,9 @@ import {
   emptyPerson,
   newBlankBill,
   normalizeImportedBill,
+  parseBillJsonText,
   safeFileName,
+  SAMPLE_BILL_JSON,
   SPLIT_MODE_LABELS,
   SPLIT_MODES,
   STATUS_LABELS,
@@ -79,8 +82,7 @@ export default function BillEditor({
   const router = useRouter();
   const [state, setState] = useState<BillState>(() => {
     if (initialState) return clone(initialState);
-    if (lockedOwnerName) return newBlankBill(lockedOwnerName);
-    return clone(demoState);
+    return newBlankBill(lockedOwnerName || '');
   });
   const [slips, setSlips] = useState<PaymentSlipRecord[]>(initialSlips);
   const [activeSlip, setActiveSlip] = useState<PaymentSlipRecord | null>(null);
@@ -92,7 +94,11 @@ export default function BillEditor({
   const [reviewingSlip, setReviewingSlip] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [deletingBill, setDeletingBill] = useState(false);
+  const [pasteJsonOpen, setPasteJsonOpen] = useState(false);
+  const [pasteJsonText, setPasteJsonText] = useState('');
+  const [pasteJsonError, setPasteJsonError] = useState('');
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [exportingImage, setExportingImage] = useState(false);
@@ -334,13 +340,60 @@ export default function BillEditor({
     }
   };
 
+  const executeClearAll = () => {
+    setState(newBlankBill(lockedOwnerName || ''));
+    setSlips([]);
+    setConfirmClearOpen(false);
+    setMessage('ล้างข้อมูลทั้งหมดเป็นค่าว่างแล้ว');
+    setErrorMsg('');
+  };
+
   const onClearAll = () => {
-    if (!window.confirm('ต้องการล้างข้อมูลทั้งหมดในหน้านี้ใช่หรือไม่? ข้อมูลที่ยังไม่บันทึกจะหายไป')) {
+    const hasAnyData =
+      Boolean(state.name?.trim()) ||
+      Boolean(state.promptPayNumber?.trim()) ||
+      Boolean(state.attachedImage) ||
+      state.people.length > 0 ||
+      state.items.length > 0 ||
+      (!lockedOwnerName && Boolean(state.ownerName?.trim()));
+    if (!hasAnyData) {
+      executeClearAll();
       return;
     }
-    setState(newBlankBill(lockedOwnerName || ''));
-    setMessage('ล้างข้อมูลทั้งหมดแล้ว');
+    setConfirmClearOpen(true);
+  };
+
+  const onApplyPastedJson = () => {
+    setPasteJsonError('');
     setErrorMsg('');
+    try {
+      const imported = parseBillJsonText(pasteJsonText, lockedOwnerName);
+      if (state.id) imported.id = state.id;
+      setState(imported);
+      setPasteJsonOpen(false);
+      setPasteJsonText('');
+      setMessage(
+        `นำเข้าบิลจาก JSON สำเร็จ (${imported.people.length} คน, ${imported.items.length} รายการ)`
+      );
+    } catch (err) {
+      setPasteJsonError(
+        err instanceof Error ? err.message : 'ไม่สามารถอ่าน JSON นี้ได้ กรุณาตรวจสอบรูปแบบ'
+      );
+    }
+  };
+
+  const onPasteClipboardIntoJson = async () => {
+    setPasteJsonError('');
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setPasteJsonError('คลิปบอร์ดว่างอยู่');
+        return;
+      }
+      setPasteJsonText(text);
+    } catch {
+      setPasteJsonError('เบราว์เซอร์ไม่อนุญาตให้อ่านคลิปบอร์ดอัตโนมัติ กรุณากดวางในช่องข้อความโดยตรง');
+    }
   };
 
   const onRollForward = () => {
@@ -542,6 +595,20 @@ export default function BillEditor({
             )}
 
             {!isReadOnly && (
+              <button
+                className="btn secondary half-width"
+                onClick={() => {
+                  setPasteJsonError('');
+                  setPasteJsonOpen(true);
+                }}
+                type="button"
+              >
+                <FileJson size={15} />
+                <span>วาง JSON</span>
+              </button>
+            )}
+
+            {!isReadOnly && (
               <button className="btn secondary half-width" onClick={onClearAll} type="button">
                 เคลียร์ทั้งหมด
               </button>
@@ -589,8 +656,19 @@ export default function BillEditor({
             </div>
 
             <div className="tools-grid">
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => {
+                  setPasteJsonError('');
+                  setPasteJsonOpen(true);
+                }}
+              >
+                <FileJson size={15} />
+                <span>วาง JSON Text</span>
+              </button>
               <button className="btn secondary" type="button" onClick={() => importJsonRef.current?.click()}>
-                Import JSON
+                Import ไฟล์ JSON
               </button>
               <button className="btn secondary" type="button" onClick={onExportJson}>
                 Export JSON
@@ -1522,6 +1600,145 @@ export default function BillEditor({
           onClose={() => setActiveSlip(null)}
           onReview={handleReviewSlip}
         />
+
+        {pasteJsonOpen && (
+          <div
+            className="modal-backdrop no-print"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="paste-json-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPasteJsonOpen(false);
+            }}
+          >
+            <div className="card modal-card json-paste-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">
+                <div>
+                  <h3 id="paste-json-title">สร้างบิลจาก JSON Text</h3>
+                  <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+                    วาง JSON ที่ Export จาก We Bill หรือ JSON แบบย่อ (รองรับโค้ดบล็อก ```json)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="notif-close-btn"
+                  onClick={() => setPasteJsonOpen(false)}
+                  aria-label="ปิดหน้าต่าง"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="json-paste-toolbar">
+                <button
+                  type="button"
+                  className="btn secondary btn-xs"
+                  onClick={onPasteClipboardIntoJson}
+                >
+                  <ClipboardPaste size={13} />
+                  <span>วางจากคลิปบอร์ด</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary btn-xs"
+                  onClick={() => {
+                    setPasteJsonError('');
+                    setPasteJsonText(SAMPLE_BILL_JSON);
+                  }}
+                >
+                  <span>ใส่ตัวอย่าง JSON</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary btn-xs"
+                  onClick={() => {
+                    setPasteJsonText('');
+                    setPasteJsonError('');
+                  }}
+                  disabled={!pasteJsonText}
+                >
+                  <span>ล้างข้อความ</span>
+                </button>
+              </div>
+
+              <textarea
+                className="json-paste-textarea"
+                rows={11}
+                value={pasteJsonText}
+                onChange={(e) => {
+                  setPasteJsonText(e.target.value);
+                  if (pasteJsonError) setPasteJsonError('');
+                }}
+                placeholder={'{\n  "name": "ชื่อบิล",\n  "people": ["ต้น", "พลอย"],\n  "items": [{ "name": "อาหาร", "qty": 1, "unitPrice": 500 }]\n}'}
+                spellCheck={false}
+              />
+
+              {pasteJsonError && <p className="message error" style={{ marginTop: 10 }}>{pasteJsonError}</p>}
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setPasteJsonOpen(false)}
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={onApplyPastedJson}
+                  disabled={!pasteJsonText.trim()}
+                >
+                  <FileJson size={15} />
+                  <span>นำเข้าลงฟอร์มบิล</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmClearOpen && (
+          <div
+            className="modal-backdrop no-print"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="editor-clear-bill-title"
+            onClick={() => setConfirmClearOpen(false)}
+          >
+            <div className="card modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">
+                <h3 id="editor-clear-bill-title">เคลียร์ข้อมูลทั้งหมด</h3>
+                <button
+                  type="button"
+                  className="notif-close-btn"
+                  onClick={() => setConfirmClearOpen(false)}
+                  aria-label="ปิดหน้าต่าง"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <p className="muted" style={{ marginTop: 10 }}>
+                ต้องการล้างข้อมูลทั้งหมดในหน้านี้เป็นค่าว่างใช่หรือไม่? ข้อมูลที่ยังไม่บันทึกจะหายไป
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setConfirmClearOpen(false)}
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  className="btn danger"
+                  onClick={executeClearAll}
+                >
+                  ยืนยันเคลียร์ทั้งหมด
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {confirmDeleteOpen && state.id && (
           <div

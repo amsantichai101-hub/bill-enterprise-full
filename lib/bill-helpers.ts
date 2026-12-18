@@ -1,5 +1,5 @@
-import { demoState } from '@/data/demo';
 import {
+  AppSettings,
   BillState,
   BillStatus,
   Category,
@@ -8,7 +8,7 @@ import {
   Person,
   SplitMode,
 } from '@/lib/types';
-import { clone, uid } from '@/lib/utils';
+import { uid } from '@/lib/utils';
 
 export const CATEGORIES: Category[] = ['food', 'drink', 'mixer', 'shared', 'personal'];
 export const SPLIT_MODES: SplitMode[] = ['all', 'selected', 'owner', 'weighted-tier', 'none'];
@@ -47,6 +47,14 @@ export const STATUS_LABELS: Record<BillStatus, string> = {
   paid: 'เก็บเงินเรียบร้อยแล้ว',
 };
 
+export const DEFAULT_BILL_SETTINGS: AppSettings = {
+  taxPercent: 0,
+  servicePercent: 0,
+  overallDiscount: 0,
+  sharedPool: 0,
+  currency: '฿',
+};
+
 export function emptyPerson(name = ''): Person {
   return {
     id: uid(),
@@ -80,98 +88,248 @@ export function todayString(): string {
 }
 
 export function newBlankBill(defaultOwnerName = ''): BillState {
-  const base = clone(demoState);
-  delete base.id;
-
   return {
-    ...base,
     name: '',
     eventDate: todayString(),
     ownerName: defaultOwnerName,
     promptPayNumber: '',
     status: 'draft',
-    people: defaultOwnerName ? [emptyPerson(defaultOwnerName)] : [],
+    people: [],
     items: [],
     attachedImage: '',
-    settings: {
-      ...base.settings,
-      taxPercent: 0,
-      servicePercent: 0,
-      overallDiscount: 0,
-      sharedPool: 0,
-    },
+    settings: { ...DEFAULT_BILL_SETTINGS },
   };
 }
 
-export function normalizeImportedBill(raw: unknown, lockedOwnerName?: string): BillState {
-  const source =
-    raw && typeof raw === 'object' && 'state' in raw
-      ? (raw as { state: Record<string, unknown> }).state
-      : (raw as Record<string, unknown>);
+function toFiniteNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value.replace(/,/g, '').trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
 
-  const base = clone(demoState);
+function pickString(obj: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim() !== '') {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+export function normalizeImportedBill(raw: unknown, lockedOwnerName?: string): BillState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('รูปแบบ JSON ต้องเป็น Object เช่น { "name": "...", "people": [...], "items": [...] }');
+  }
+
+  const root = raw as Record<string, unknown>;
+  const source =
+    root.state && typeof root.state === 'object' && !Array.isArray(root.state)
+      ? (root.state as Record<string, unknown>)
+      : root;
+
   const rawSettings =
-    source?.settings && typeof source.settings === 'object'
-      ? (source.settings as Partial<BillState['settings']>)
+    source.settings && typeof source.settings === 'object' && !Array.isArray(source.settings)
+      ? (source.settings as Record<string, unknown>)
       : {};
 
-  const peopleList = Array.isArray(source?.people)
-    ? source.people.map((entry) => {
-        const p = (entry ?? {}) as Record<string, unknown>;
-        return {
-          id: typeof p.id === 'string' && p.id ? p.id : uid(),
-          name: typeof p.name === 'string' ? p.name : '',
-          active: typeof p.active === 'boolean' ? p.active : true,
-          drinkTier: DRINK_TIERS.includes(p.drinkTier as DrinkTier)
-            ? (p.drinkTier as DrinkTier)
-            : 'mid',
-          note: typeof p.note === 'string' ? p.note : '',
-          isPaid: typeof p.isPaid === 'boolean' ? p.isPaid : false,
-        };
-      })
-    : [];
+  const peopleList: Person[] = [];
+  const personIdById = new Map<string, string>();
+  const personIdByLowerName = new Map<string, string>();
 
-  const itemList = Array.isArray(source?.items)
-    ? source.items.map((entry) => {
-        const it = (entry ?? {}) as Record<string, unknown>;
-        return {
-          id: typeof it.id === 'string' && it.id ? it.id : uid(),
-          name: typeof it.name === 'string' ? it.name : '',
-          category: CATEGORIES.includes(it.category as Category)
-            ? (it.category as Category)
-            : 'food',
-          qty: Number(it.qty || 0),
-          unitPrice: Number(it.unitPrice || 0),
-          discountPercent: Number(it.discountPercent || 0),
-          splitMode: SPLIT_MODES.includes(it.splitMode as SplitMode)
-            ? (it.splitMode as SplitMode)
-            : 'all',
-          participantIds: Array.isArray(it.participantIds)
-            ? it.participantIds.filter((id): id is string => typeof id === 'string')
-            : [],
-          ownerId: typeof it.ownerId === 'string' ? it.ownerId : '',
-          note: typeof it.note === 'string' ? it.note : '',
-        };
-      })
-    : [];
+  const registerPerson = (person: Person) => {
+    peopleList.push(person);
+    personIdById.set(person.id, person.id);
+    const normName = person.name.trim().toLowerCase();
+    if (normName && !personIdByLowerName.has(normName)) {
+      personIdByLowerName.set(normName, person.id);
+    }
+  };
+
+  if (Array.isArray(source.people)) {
+    for (const entry of source.people) {
+      if (typeof entry === 'string') {
+        const cleanName = entry.trim();
+        if (!cleanName) continue;
+        registerPerson(emptyPerson(cleanName));
+        continue;
+      }
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const p = entry as Record<string, unknown>;
+      registerPerson({
+        id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : uid(),
+        name: pickString(p, ['name', 'displayName', 'memberName']),
+        active: typeof p.active === 'boolean' ? p.active : true,
+        drinkTier: DRINK_TIERS.includes(p.drinkTier as DrinkTier)
+          ? (p.drinkTier as DrinkTier)
+          : 'mid',
+        note: typeof p.note === 'string' ? p.note : '',
+        isPaid: typeof p.isPaid === 'boolean' ? p.isPaid : false,
+      });
+    }
+  }
+
+  const resolvePersonRef = (ref: string): string => {
+    const trimmed = ref.trim();
+    if (!trimmed) return '';
+    const byId = personIdById.get(trimmed);
+    if (byId) return byId;
+    const byName = personIdByLowerName.get(trimmed.toLowerCase());
+    if (byName) return byName;
+    const created = emptyPerson(trimmed);
+    registerPerson(created);
+    return created.id;
+  };
+
+  const itemList: Item[] = [];
+  if (Array.isArray(source.items)) {
+    for (const entry of source.items) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const it = entry as Record<string, unknown>;
+
+      const rawParticipantRefs = Array.isArray(it.participantIds)
+        ? it.participantIds
+        : Array.isArray(it.participants)
+          ? it.participants
+          : [];
+
+      const resolvedParticipantIds = Array.from(
+        new Set(
+          rawParticipantRefs
+            .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+            .map((ref) => resolvePersonRef(ref))
+            .filter(Boolean)
+        )
+      );
+
+      const rawOwnerRef = pickString(it, ['ownerId', 'owner', 'ownerName']);
+      const resolvedOwnerId = rawOwnerRef ? resolvePersonRef(rawOwnerRef) : '';
+
+      let splitMode: SplitMode = SPLIT_MODES.includes(it.splitMode as SplitMode)
+        ? (it.splitMode as SplitMode)
+        : 'all';
+      if (!SPLIT_MODES.includes(it.splitMode as SplitMode)) {
+        if (resolvedOwnerId && resolvedParticipantIds.length === 0) {
+          splitMode = 'owner';
+        } else if (resolvedParticipantIds.length > 0) {
+          splitMode = 'selected';
+        }
+      }
+
+      const rawQty = it.qty ?? it.quantity;
+      const qty = rawQty === undefined || rawQty === null || rawQty === ''
+        ? 1
+        : Math.max(0, toFiniteNumber(rawQty, 1));
+      const unitPrice = Math.max(0, toFiniteNumber(it.unitPrice ?? it.price ?? it.amount, 0));
+      const discountPercent = Math.max(
+        0,
+        Math.min(100, toFiniteNumber(it.discountPercent ?? it.discount, 0))
+      );
+
+      itemList.push({
+        id: typeof it.id === 'string' && it.id.trim() ? it.id.trim() : uid(),
+        name: pickString(it, ['name', 'title', 'item']),
+        category: CATEGORIES.includes(it.category as Category)
+          ? (it.category as Category)
+          : 'food',
+        qty,
+        unitPrice,
+        discountPercent,
+        splitMode,
+        participantIds: resolvedParticipantIds,
+        ownerId: resolvedOwnerId,
+        note: typeof it.note === 'string' ? it.note : '',
+      });
+    }
+  }
+
+  const parsedSettings: AppSettings = {
+    taxPercent: toFiniteNumber(rawSettings.taxPercent ?? source.taxPercent ?? source.vat, 0),
+    servicePercent: toFiniteNumber(
+      rawSettings.servicePercent ?? source.servicePercent ?? source.serviceCharge,
+      0
+    ),
+    overallDiscount: toFiniteNumber(
+      rawSettings.overallDiscount ?? source.overallDiscount ?? source.discount,
+      0
+    ),
+    sharedPool: toFiniteNumber(rawSettings.sharedPool ?? source.sharedPool, 0),
+    currency:
+      typeof rawSettings.currency === 'string' && rawSettings.currency.trim()
+        ? rawSettings.currency.trim()
+        : '฿',
+  };
+
+  const importedDate = pickString(source, ['eventDate', 'date']);
 
   return {
-    name: typeof source?.name === 'string' ? source.name : '',
-    eventDate: typeof source?.eventDate === 'string' ? source.eventDate : todayString(),
-    ownerName: lockedOwnerName ?? (typeof source?.ownerName === 'string' ? source.ownerName : ''),
-    promptPayNumber: typeof source?.promptPayNumber === 'string' ? source.promptPayNumber : '',
-    status: BILL_STATUSES.includes(source?.status as BillStatus)
+    name: pickString(source, ['name', 'title', 'billName']),
+    eventDate: /^\d{4}-\d{2}-\d{2}$/.test(importedDate) ? importedDate : todayString(),
+    ownerName: lockedOwnerName ?? pickString(source, ['ownerName', 'owner', 'payer']),
+    promptPayNumber: pickString(source, ['promptPayNumber', 'promptPay', 'promptpay']),
+    status: BILL_STATUSES.includes(source.status as BillStatus)
       ? (source.status as BillStatus)
       : 'draft',
-    attachedImage: typeof source?.attachedImage === 'string' ? source.attachedImage : '',
-    settings: {
-      ...base.settings,
-      ...rawSettings,
-    },
+    attachedImage: typeof source.attachedImage === 'string' ? source.attachedImage : '',
+    settings: parsedSettings,
     people: peopleList,
     items: itemList,
   };
 }
+
+export function stripJsonCodeFence(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+export function parseBillJsonText(rawText: string, lockedOwnerName?: string): BillState {
+  const cleaned = stripJsonCodeFence(rawText);
+  if (!cleaned) {
+    throw new Error('กรุณาวางข้อความ JSON ก่อนนำเข้า');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'รูปแบบไม่ถูกต้อง';
+    throw new Error(`JSON ไม่ถูกต้อง: ${detail}`);
+  }
+
+  return normalizeImportedBill(parsed, lockedOwnerName);
+}
+
+export const SAMPLE_BILL_JSON = JSON.stringify(
+  {
+    name: 'ดินเนอร์ทีมวันศุกร์',
+    eventDate: '2026-12-19',
+    ownerName: 'ต้น',
+    promptPayNumber: '0812345678',
+    people: ['ต้น', 'พลอย', 'กัน'],
+    items: [
+      { name: 'ชาบูชุดใหญ่', qty: 1, unitPrice: 1200, category: 'food', splitMode: 'all' },
+      {
+        name: 'เครื่องดื่ม',
+        qty: 2,
+        unitPrice: 120,
+        category: 'drink',
+        participants: ['ต้น', 'กัน'],
+      },
+    ],
+    settings: {
+      taxPercent: 7,
+      servicePercent: 10,
+      overallDiscount: 0,
+      sharedPool: 0,
+    },
+  },
+  null,
+  2
+);
 
 export function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);

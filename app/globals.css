@@ -26,8 +26,8 @@
   --radius-md: 14px;
   --radius-pill: 999px;
 
-  --font-apple-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "SF Pro Thai", "Sukhumvit Set", "Thonburi", var(--font-apple-latin), var(--font-apple-thai-fallback), "Helvetica Neue", system-ui, sans-serif;
-  --font-apple-thai: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro Thai", "Sukhumvit Set", "Thonburi", var(--font-apple-latin), var(--font-apple-thai-fallback), "Helvetica Neue", system-ui, sans-serif;
+  --font-apple-display: var(--font-apple-thai-only), -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", var(--font-apple-latin), "Helvetica Neue", system-ui, sans-serif;
+  --font-apple-thai: var(--font-apple-thai-only), -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-apple-latin), "Helvetica Neue", system-ui, sans-serif;
 }
 
 *,
@@ -530,6 +530,128 @@ textarea {
   color: var(--text-muted);
 }
 
+/* ==================== Share App Modal & Paste JSON Modal ==================== */
+.share-app-modal {
+  width: min(400px, 100%);
+  max-height: min(88vh, 640px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 32px 72px -16px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: notifModalIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.share-scope-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.share-scope-tab {
+  border: none;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.share-scope-tab.active {
+  background: #ffffff;
+  color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.share-qr-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid var(--border-subtle);
+}
+
+.share-qr-image {
+  display: block;
+  width: 216px;
+  height: 216px;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 8px;
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.18);
+}
+
+.share-qr-placeholder {
+  width: 216px;
+  height: 216px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.share-qr-caption {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.share-link-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-link-box input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.share-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.json-paste-modal {
+  max-width: 580px;
+}
+
+.json-paste-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 10px;
+}
+
+.json-paste-textarea {
+  height: auto;
+  min-height: 210px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
 /* ==================== Mobile Floating Bottom Tab Bar ==================== */
 .mobile-tabbar {
   position: fixed;
@@ -713,6 +835,8 @@ input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='h
 select,
 textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 44px;
   padding: 10px 14px;
   border-radius: 13px;
@@ -724,14 +848,38 @@ textarea {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   outline: none;
   color-scheme: light;
+  -webkit-appearance: none;
+  appearance: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
 
-input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='range']):not([type='color']):not([type='submit']):not([type='button']):not([type='date']),
-select,
-textarea {
-  -webkit-appearance: none;
-  appearance: none;
+input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='range']):not([type='color']):not([type='submit']):not([type='button']),
+select {
+  height: 44px;
+}
+
+input[type='date'] {
+  display: block;
+  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 10px 14px;
+  line-height: 22px;
+  text-align: left;
+}
+
+input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 22px;
+  line-height: 22px;
+  margin: 0;
+}
+
+input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: 0.7;
+  cursor: pointer;
 }
 
 select {
@@ -795,6 +943,7 @@ input[type='checkbox']:focus-visible {
 
 .table input:not([type='checkbox']):not([type='radio']):not([type='file']),
 .table select {
+  height: 36px;
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 10px;
@@ -1739,6 +1888,8 @@ input[type='checkbox']:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+  width: 100%;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);

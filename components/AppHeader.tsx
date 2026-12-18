@@ -11,6 +11,7 @@ import {
   LogOut,
   PlusCircle,
   ReceiptText,
+  Share2,
   ShieldCheck,
   User,
   Users,
@@ -27,6 +28,7 @@ import {
   registerDevice,
 } from '@/lib/repo';
 import { NotificationRecord, Session } from '@/lib/types';
+import ShareAppModal from '@/components/ShareAppModal';
 import { WeBillBrand } from '@/components/WeBillLogo';
 
 export default function AppHeader({ session }: { session: Session | null }) {
@@ -35,6 +37,7 @@ export default function AppHeader({ session }: { session: Session | null }) {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loadingNotif, setLoadingNotif] = useState(false);
@@ -192,6 +195,20 @@ export default function AppHeader({ session }: { session: Session | null }) {
           </div>
 
           <div className="app-header-right">
+            <button
+              type="button"
+              className="icon-pill-btn"
+              onClick={() => {
+                setNotifOpen(false);
+                setShareOpen(true);
+              }}
+              aria-label="แชร์แอป"
+              aria-haspopup="dialog"
+              title="แชร์แอป (ลิงก์ / QR)"
+            >
+              <Share2 size={16} />
+            </button>
+
             {session ? (
               <>
                 <div className="notif-anchor">
@@ -237,6 +254,8 @@ export default function AppHeader({ session }: { session: Session | null }) {
           </div>
         </div>
       </header>
+
+      <ShareAppModal open={shareOpen} onClose={() => setShareOpen(false)} />
 
       {session && notifOpen && (
         <div
