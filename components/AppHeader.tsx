@@ -21,13 +21,18 @@ import {
   WalletCards,
   X,
 } from 'lucide-react';
-import { enablePushForCurrentDevice, getOrCreateDeviceKey } from '@/lib/push-client';
+import {
+  enablePushForCurrentDevice,
+  getOrCreateDeviceKey,
+  syncCurrentDevicePushStatus,
+} from '@/lib/push-client';
 import {
   getDeviceStatus,
   getNotifications,
   logout,
   markNotificationsRead,
   registerDevice,
+  sendTestPush,
 } from '@/lib/repo';
 import { NotificationRecord, Session } from '@/lib/types';
 import ShareAppModal from '@/components/ShareAppModal';
@@ -54,6 +59,7 @@ export default function AppHeader({ session }: { session: Session | null }) {
   const [loadingNotif, setLoadingNotif] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushTesting, setPushTesting] = useState(false);
   const [pushMessage, setPushMessage] = useState('');
 
   useEffect(() => {
@@ -74,7 +80,13 @@ export default function AppHeader({ session }: { session: Session | null }) {
         if (!active) return;
         setNotifications(notifRes.notifications);
         setUnreadCount(notifRes.unreadCount);
-        setPushEnabled(devRes.devices.some((d) => d.hasPush));
+
+        const syncedHere = await syncCurrentDevicePushStatus(
+          deviceKey,
+          devRes.vapidPublicKey
+        ).catch(() => false);
+        if (!active) return;
+        setPushEnabled(syncedHere);
       } catch {
         // ignore transient poll errors
       }
@@ -139,17 +151,41 @@ export default function AppHeader({ session }: { session: Session | null }) {
     setPushBusy(true);
     setPushMessage('');
     try {
-      const res = await enablePushForCurrentDevice();
+      const res = await enablePushForCurrentDevice({ forceResubscribe: pushEnabled });
       setPushEnabled(res.enabled);
       setPushMessage(
         res.enabled
-          ? 'เปิดแจ้งเตือน Push บนเครื่องนี้แล้ว'
+          ? pushEnabled
+            ? 'รีเซ็ตและซิงก์ Push เครื่องนี้ใหม่แล้ว กด "ทดสอบ" เพื่อตรวจการรับแจ้งเตือนได้เลย'
+            : 'เปิดแจ้งเตือน Push บนเครื่องนี้แล้ว กด "ทดสอบ" เพื่อตรวจการรับแจ้งเตือนได้เลย'
           : res.reason || 'บันทึก Device Key สำเร็จ'
       );
     } catch (err) {
       setPushMessage(err instanceof Error ? err.message : 'เปิดแจ้งเตือนไม่สำเร็จ');
     } finally {
       setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushTesting(true);
+    setPushMessage('');
+    try {
+      const deviceKey = getOrCreateDeviceKey();
+      const res = await sendTestPush(deviceKey);
+      if (res.sent > 0) {
+        setPushMessage(
+          `ส่ง Push ทดสอบสำเร็จ ${res.sent} เครื่อง (${res.endpoints.join(', ')}) ตรวจสอบแถบแจ้งเตือนบนอุปกรณ์ได้เลย`
+        );
+      } else {
+        setPushMessage(
+          `ส่ง Push ไม่สำเร็จ: ${res.errors.join(' | ') || 'ไม่พบอุปกรณ์ที่พร้อมรับ Push'} (ลองกด "ซิงก์เครื่องนี้" ใหม่)`
+        );
+      }
+    } catch (err) {
+      setPushMessage(err instanceof Error ? err.message : 'ส่งแจ้งเตือนทดสอบไม่สำเร็จ');
+    } finally {
+      setPushTesting(false);
     }
   };
 
@@ -377,14 +413,26 @@ export default function AppHeader({ session }: { session: Session | null }) {
               <div className="notif-push-info">
                 <span>{pushEnabled ? 'เปิด Push บนเครื่องนี้แล้ว' : 'รับแจ้งเตือนเด้งทันทีบนมือถือ'}</span>
               </div>
-              <button
-                type="button"
-                className={`btn btn-xs ${pushEnabled ? 'secondary' : 'primary'}`}
-                onClick={handleEnablePush}
-                disabled={pushBusy}
-              >
-                {pushBusy ? '...' : pushEnabled ? 'ซิงก์เครื่องนี้' : 'เปิด Push'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {pushEnabled && (
+                  <button
+                    type="button"
+                    className="btn primary btn-xs"
+                    onClick={handleTestPush}
+                    disabled={pushTesting || pushBusy}
+                  >
+                    {pushTesting ? 'กำลังส่ง...' : 'ทดสอบ'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`btn btn-xs ${pushEnabled ? 'secondary' : 'primary'}`}
+                  onClick={handleEnablePush}
+                  disabled={pushBusy || pushTesting}
+                >
+                  {pushBusy ? '...' : pushEnabled ? 'ซิงก์เครื่องนี้' : 'เปิด Push'}
+                </button>
+              </div>
             </div>
 
             {pushMessage && <p className="notif-status-msg">{pushMessage}</p>}

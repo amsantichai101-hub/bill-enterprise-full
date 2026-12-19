@@ -2,7 +2,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as webpush from 'web-push';
-import { NotificationRecord, NotificationType, Session } from '@/lib/types';
+import {
+  MemberDeviceRecord,
+  NotificationRecord,
+  NotificationType,
+  PushSubscriptionJSON,
+  Session,
+} from '@/lib/types';
+
+type PushReadyDevice = MemberDeviceRecord & { pushSubscription: PushSubscriptionJSON };
+
+function isPushReadyDevice(device: MemberDeviceRecord): device is PushReadyDevice {
+  return Boolean(device.pushSubscription);
+}
 import { normalizeMemberName } from '@/lib/rbac';
 import { clearStalePushSubscription, listDevicesForMembers } from '@/lib/server/devices-store';
 import { formatSupabaseError, getServerSupabase } from '@/lib/server/supabase';
@@ -10,20 +22,146 @@ import { formatSupabaseError, getServerSupabase } from '@/lib/server/supabase';
 const LOCAL_NOTIFICATIONS_PATH = path.join(process.cwd(), '.data', 'notifications.json');
 
 let vapidConfigured = false;
+let configuredSubject: string | null = null;
+
+const INVALID_VAPID_HOST_SUFFIXES = [
+  '.local',
+  '.localhost',
+  '.internal',
+  '.invalid',
+  '.test',
+  '.example',
+];
+
+function isPublicVapidHost(host: string): boolean {
+  const lower = host.trim().toLowerCase().replace(/\.$/, '');
+  if (!lower || lower === 'localhost' || !lower.includes('.')) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(lower)) return false;
+  return !INVALID_VAPID_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix));
+}
+
+/**
+ * Ensures VAPID subject complies with RFC 8292 and Apple Web Push (web.push.apple.com),
+ * which rejects .local / localhost / non-public TLD mailto subjects with 400 BadJwtToken.
+ */
+export function resolveValidVapidSubject(rawSubject?: string | null): string {
+  const candidate = (rawSubject ?? '').trim();
+
+  if (candidate.startsWith('mailto:')) {
+    const email = candidate.slice('mailto:'.length).trim();
+    const at = email.lastIndexOf('@');
+    if (at > 0 && isPublicVapidHost(email.slice(at + 1))) {
+      return `mailto:${email}`;
+    }
+  } else if (candidate.startsWith('https://')) {
+    try {
+      const parsed = new URL(candidate);
+      if (isPublicVapidHost(parsed.hostname)) {
+        return parsed.origin;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const vercelHost =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() || process.env.VERCEL_URL?.trim();
+  if (vercelHost) {
+    const cleanHost = vercelHost.replace(/^https?:\/\//i, '').split('/')[0];
+    if (isPublicVapidHost(cleanHost)) {
+      return `https://${cleanHost}`;
+    }
+  }
+
+  return 'mailto:notifications@webill.app';
+}
 
 function ensureVapidConfigured(): boolean {
   if (vapidConfigured) return true;
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
   const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
-  const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:admin@webill.local';
   if (!publicKey || !privateKey) return false;
+  const subject = resolveValidVapidSubject(process.env.VAPID_SUBJECT);
   webpush.setVapidDetails(subject, publicKey, privateKey);
+  configuredSubject = subject;
   vapidConfigured = true;
   return true;
 }
 
 export function getPublicVapidKey(): string | null {
   return process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || null;
+}
+
+interface PushSendDetail {
+  deviceKey: string;
+  host: string;
+  ok: boolean;
+  statusCode?: number;
+  error?: string;
+}
+
+async function sendWebPushToDevices(
+  devices: PushReadyDevice[],
+  payload: { title: string; body: string; url: string; tag: string }
+): Promise<{ pushSent: number; pushFailed: number; details: PushSendDetail[] }> {
+  let pushSent = 0;
+  let pushFailed = 0;
+  const details: PushSendDetail[] = [];
+
+  await Promise.all(
+    devices.map(async (device) => {
+      let host = 'unknown';
+      try {
+        host = new URL(device.pushSubscription.endpoint).host;
+      } catch {
+        // ignore invalid URL parse
+      }
+
+      try {
+        await webpush.sendNotification(device.pushSubscription, JSON.stringify(payload), {
+          TTL: 86_400,
+          urgency: 'high',
+        });
+        pushSent += 1;
+        details.push({ deviceKey: device.deviceKey, host, ok: true });
+      } catch (err: unknown) {
+        pushFailed += 1;
+        const statusCode =
+          err && typeof err === 'object' && 'statusCode' in err
+            ? Number((err as { statusCode?: number }).statusCode)
+            : 0;
+        const bodyText =
+          err && typeof err === 'object' && 'body' in err && typeof (err as { body?: unknown }).body === 'string'
+            ? (err as { body: string }).body.slice(0, 200)
+            : err instanceof Error
+              ? err.message
+              : 'Push delivery failed';
+
+        console.error('[web-push] sendNotification failed', {
+          host,
+          statusCode,
+          body: bodyText,
+          subject: configuredSubject,
+        });
+
+        details.push({
+          deviceKey: device.deviceKey,
+          host,
+          ok: false,
+          statusCode: statusCode || undefined,
+          error: bodyText,
+        });
+
+        const isKeyMismatch =
+          statusCode === 403 && /VapidPkHashMismatch|public key/i.test(bodyText);
+        if (statusCode === 404 || statusCode === 410 || isKeyMismatch) {
+          await clearStalePushSubscription(device.deviceKey).catch(() => undefined);
+        }
+      }
+    })
+  );
+
+  return { pushSent, pushFailed, details };
 }
 
 function isMissingTable(error: { code?: string; message?: string } | null): boolean {
@@ -119,38 +257,79 @@ export async function dispatchNotificationToMember(input: {
   let pushFailed = 0;
 
   if (ensureVapidConfigured()) {
-    const devices = await listDevicesForMembers([recipientNormalizedName]).catch(() => []);
-    const pushDevices = devices.filter((d) => d.pushSubscription);
+    const devices: MemberDeviceRecord[] = await listDevicesForMembers([
+      recipientNormalizedName,
+    ]).catch(() => []);
+    const pushDevices = devices.filter(isPushReadyDevice);
 
-    await Promise.all(
-      pushDevices.map(async (device) => {
-        if (!device.pushSubscription) return;
-        try {
-          await webpush.sendNotification(
-            device.pushSubscription,
-            JSON.stringify({
-              title: input.title,
-              body: input.body,
-              url: input.url,
-              tag: `webill-${input.type}-${input.billId || 'general'}`,
-            })
-          );
-          pushSent += 1;
-        } catch (err: unknown) {
-          pushFailed += 1;
-          const statusCode =
-            err && typeof err === 'object' && 'statusCode' in err
-              ? Number((err as { statusCode?: number }).statusCode)
-              : 0;
-          if (statusCode === 404 || statusCode === 410) {
-            await clearStalePushSubscription(device.deviceKey).catch(() => undefined);
-          }
-        }
-      })
-    );
+    if (pushDevices.length > 0) {
+      const sentResult = await sendWebPushToDevices(pushDevices, {
+        title: input.title,
+        body: input.body,
+        url: input.url,
+        tag: `webill-${input.type}-${input.billId || 'general'}`,
+      });
+      pushSent = sentResult.pushSent;
+      pushFailed = sentResult.pushFailed;
+    }
   }
 
   return { record, pushSent, pushFailed };
+}
+
+export async function sendTestPushForSession(
+  session: Session,
+  deviceKey?: string
+): Promise<
+  | {
+      status: 200;
+      sent: number;
+      failed: number;
+      endpoints: string[];
+      errors: string[];
+    }
+  | { status: 400 | 503; error: string }
+> {
+  if (!ensureVapidConfigured()) {
+    return {
+      status: 503,
+      error: 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า VAPID Public/Private Key สำหรับ Web Push',
+    };
+  }
+
+  const memberKey = session.role === 'admin' ? 'admin' : session.normalizedName;
+  const devices = await listDevicesForMembers([memberKey]);
+  const pushDevices = devices.filter(isPushReadyDevice);
+
+  const cleanKey = deviceKey?.trim();
+  const targeted = cleanKey
+    ? pushDevices.filter((d) => d.deviceKey === cleanKey)
+    : pushDevices;
+  const finalTargets = targeted.length > 0 ? targeted : pushDevices;
+
+  if (finalTargets.length === 0) {
+    return {
+      status: 400,
+      error: 'อุปกรณ์นี้ยังไม่ได้ลงทะเบียนรับ Push กรุณากดปุ่ม "เปิด Push" ก่อนทดสอบ',
+    };
+  }
+
+  const res = await sendWebPushToDevices(finalTargets, {
+    title: 'ทดสอบแจ้งเตือน We Bill',
+    body: `สวัสดี ${session.displayName} อุปกรณ์นี้รับ Push Notification ได้ปกติแล้ว`,
+    url: '/history',
+    tag: `webill-test-${Date.now()}`,
+  });
+
+  return {
+    status: 200,
+    sent: res.pushSent,
+    failed: res.pushFailed,
+    endpoints: Array.from(new Set(res.details.map((d) => d.host))),
+    errors: res.details
+      .filter((d) => !d.ok)
+      .map((d) => `${d.host}${d.statusCode ? ` (${d.statusCode})` : ''}: ${d.error || 'failed'}`),
+  };
 }
 
 export async function listNotificationsForSession(

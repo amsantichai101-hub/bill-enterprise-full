@@ -233,6 +233,18 @@ export async function registerDevice(
   });
 }
 
+export async function sendTestPush(deviceKey?: string): Promise<{
+  sent: number;
+  failed: number;
+  endpoints: string[];
+  errors: string[];
+}> {
+  return requestJson('/api/devices/test-push', {
+    method: 'POST',
+    body: JSON.stringify({ deviceKey }),
+  });
+}
+
 export async function getNotifications(): Promise<{
   notifications: NotificationRecord[];
   unreadCount: number;
