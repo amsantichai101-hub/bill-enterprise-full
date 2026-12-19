@@ -1,5 +1,6 @@
 import {
   AppSettings,
+  BillListItem,
   BillState,
   BillStatus,
   Category,
@@ -8,6 +9,8 @@ import {
   Person,
   SplitMode,
 } from '@/lib/types';
+import { calculateBill } from '@/lib/calc';
+import { normalizeMemberName } from '@/lib/rbac';
 import { uid } from '@/lib/utils';
 
 export const CATEGORIES: Category[] = ['food', 'drink', 'mixer', 'shared', 'personal'];
@@ -91,6 +94,155 @@ export function isBillCollectionOpen(
   bill: Pick<BillState, 'isCollectionOpen'> | null | undefined
 ): boolean {
   return bill?.isCollectionOpen !== false;
+}
+
+/**
+ * Automatically resolves bill status based on payment completion:
+ * - If all people who owe money to the owner (or all owed people if only the owner is listed)
+ *   have `isPaid === true`, status becomes `'paid'` ('เก็บเงินเรียบร้อยแล้ว').
+ * - If not everyone has paid and the current status was `'paid'`, reverts to `'pending'`.
+ */
+export function resolveAutoBillStatus(bill: BillState): BillStatus {
+  const currentStatus: BillStatus = BILL_STATUSES.includes(bill.status as BillStatus)
+    ? (bill.status as BillStatus)
+    : 'draft';
+
+  const calc = calculateBill(bill);
+  const owedRows = calc.rows.filter((r) => r.total > 0);
+  if (owedRows.length === 0) {
+    return currentStatus;
+  }
+
+  const peopleById = new Map((bill.people ?? []).map((p) => [p.id, p]));
+  const ownerNorm = normalizeMemberName(bill.ownerName);
+  const nonOwnerOwedRows = ownerNorm
+    ? owedRows.filter((r) => normalizeMemberName(r.name) !== ownerNorm)
+    : owedRows;
+  const requiredRows = nonOwnerOwedRows.length > 0 ? nonOwnerOwedRows : owedRows;
+
+  const allRequiredPaid = requiredRows.every((r) => Boolean(peopleById.get(r.personId)?.isPaid));
+  if (allRequiredPaid) {
+    return 'paid';
+  }
+  if (currentStatus === 'paid') {
+    return 'pending';
+  }
+  return currentStatus;
+}
+
+/**
+ * Parses common date formats into YYYY-MM-DD:
+ * - YYYY-MM-DD (including ISO timestamps like 2026-12-15T18:30:00Z)
+ * - YYYY/MM/DD or YYYY.MM.DD
+ * - DD/MM/YYYY or DD-MM-YYYY (supports Thai Buddhist Era year >= 2400 -> AD)
+ */
+export function parseFlexibleDateString(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const formatValidDate = (year: number, month: number, day: number): string | null => {
+    const adYear = year >= 2400 ? year - 543 : year;
+    if (adYear < 1970 || adYear > 2150 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    const probe = new Date(Date.UTC(adYear, month - 1, day));
+    if (
+      probe.getUTCFullYear() !== adYear ||
+      probe.getUTCMonth() !== month - 1 ||
+      probe.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return `${String(adYear).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  };
+
+  // YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD (optionally followed by time)
+  const ymd = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
+  if (ymd) {
+    return formatValidDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY (including Thai BE e.g. 19/12/2569)
+  const dmy = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T\s].*)?$/);
+  if (dmy) {
+    return formatValidDate(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+  }
+
+  // Fallback for RFC / JS Date parseable strings (e.g. "Dec 19, 2026")
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatValidDate(
+      parsed.getUTCFullYear(),
+      parsed.getUTCMonth() + 1,
+      parsed.getUTCDate()
+    );
+  }
+
+  return null;
+}
+
+export function extractSortableBillDate(item: {
+  event_date?: string | null;
+  data?: { eventDate?: string | null } | null;
+}): string {
+  const fromCol = parseFlexibleDateString(item.event_date);
+  if (fromCol) return fromCol;
+  const fromData = parseFlexibleDateString(item.data?.eventDate);
+  if (fromData) return fromData;
+  return '';
+}
+
+/**
+ * Sorts bills by bill date descending (newest bill date first),
+ * placing undated bills after dated ones and using created_at descending as tie-breaker.
+ */
+export function compareBillsByDateDesc(
+  a: { event_date?: string | null; created_at?: string | null; data?: { eventDate?: string | null } | null },
+  b: { event_date?: string | null; created_at?: string | null; data?: { eventDate?: string | null } | null }
+): number {
+  const dateA = extractSortableBillDate(a);
+  const dateB = extractSortableBillDate(b);
+  if (dateA !== dateB) {
+    if (!dateA) return 1;
+    if (!dateB) return -1;
+    return dateB.localeCompare(dateA);
+  }
+  const createdA = a.created_at || '';
+  const createdB = b.created_at || '';
+  return createdB.localeCompare(createdA);
+}
+
+/**
+ * Filters bill list items by bill name, owner/payer name, participant name, or bill date.
+ */
+export function filterBillsBySearchQuery(
+  bills: BillListItem[],
+  query: string
+): BillListItem[] {
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (terms.length === 0) return bills;
+
+  return bills.filter((item) => {
+    const peopleNames = (item.data?.people ?? []).map((p) => p.name).join(' ');
+    const haystack = [
+      item.name,
+      item.data?.name || '',
+      item.owner_name || '',
+      item.data?.ownerName || '',
+      item.event_date || '',
+      item.data?.eventDate || '',
+      peopleNames,
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    return terms.every((term) => haystack.includes(term));
+  });
 }
 
 export function newBlankBill(defaultOwnerName = ''): BillState {
@@ -302,11 +454,25 @@ export function normalizeImportedBill(raw: unknown, lockedOwnerName?: string): B
         : '฿',
   };
 
-  const importedDate = pickString(source, ['eventDate', 'date']);
+  const dateKeys = [
+    'eventDate',
+    'event_date',
+    'billDate',
+    'bill_date',
+    'date',
+    'receiptDate',
+    'receipt_date',
+    'transactionDate',
+    'transaction_date',
+    'createdAt',
+    'created_at',
+  ];
+  const rawImportedDate = pickString(source, dateKeys) || pickString(root, dateKeys);
+  const parsedImportedDate = parseFlexibleDateString(rawImportedDate);
 
-  return {
+  const importedBill: BillState = {
     name: pickString(source, ['name', 'title', 'billName']),
-    eventDate: /^\d{4}-\d{2}-\d{2}$/.test(importedDate) ? importedDate : todayString(),
+    eventDate: parsedImportedDate || todayString(),
     ownerName: lockedOwnerName ?? pickString(source, ['ownerName', 'owner', 'payer']),
     promptPayNumber: pickString(source, ['promptPayNumber', 'promptPay', 'promptpay']),
     status: BILL_STATUSES.includes(source.status as BillStatus)
@@ -318,6 +484,9 @@ export function normalizeImportedBill(raw: unknown, lockedOwnerName?: string): B
     people: peopleList,
     items: itemList,
   };
+
+  importedBill.status = resolveAutoBillStatus(importedBill);
+  return importedBill;
 }
 
 export function stripJsonCodeFence(rawText: string): string {

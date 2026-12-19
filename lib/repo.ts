@@ -2,6 +2,7 @@ import {
   BillAccess,
   BillListItem,
   BillState,
+  MemberDirectoryItem,
   MemberRecord,
   NotificationRecord,
   NotifyBillResult,
@@ -150,20 +151,60 @@ export async function listMembers(): Promise<{ members: MemberRecord[]; storage:
   });
 }
 
-export async function getMemberDirectory(): Promise<Array<{ name: string; pushEnabled: boolean }>> {
-  const data = await requestJson<{ names: Array<{ name: string; pushEnabled: boolean }> }>(
+export async function getMemberDirectory(): Promise<MemberDirectoryItem[]> {
+  const data = await requestJson<{ names: MemberDirectoryItem[] }>(
     '/api/members/directory',
     { cache: 'no-store' }
   );
   return data.names;
 }
 
-export async function addMember(name: string): Promise<MemberRecord> {
+export async function addMember(input: {
+  name: string;
+  pin?: string;
+  promptPayNumber?: string;
+}): Promise<MemberRecord> {
   const data = await requestJson<{ member: MemberRecord }>('/api/members', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(input),
   });
   return data.member;
+}
+
+export async function updateMemberAdmin(input: {
+  targetName: string;
+  name?: string;
+  pin?: string;
+  clearPin?: boolean;
+  promptPayNumber?: string | null;
+}): Promise<{ member: MemberRecord; renamed: boolean }> {
+  return requestJson<{ member: MemberRecord; renamed: boolean }>('/api/members', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getMyMemberProfile(): Promise<MemberRecord> {
+  const data = await requestJson<{ member: MemberRecord }>('/api/members/me', {
+    cache: 'no-store',
+  });
+  return data.member;
+}
+
+export async function updateMyMemberProfile(input: {
+  name?: string;
+  pin?: string;
+  clearPin?: boolean;
+  currentPin?: string;
+  promptPayNumber?: string | null;
+}): Promise<{ member: MemberRecord; session: Session; renamed: boolean }> {
+  return requestJson<{ member: MemberRecord; session: Session; renamed: boolean }>(
+    '/api/members/me',
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }
+  );
 }
 
 export async function removeMember(name: string): Promise<void> {
@@ -229,12 +270,13 @@ export async function uploadPaymentSlip(
   billId: string,
   personId: string,
   file: File,
-  note?: string
+  options?: { note?: string; qrPayload?: string }
 ): Promise<{ slip: PaymentSlipRecord; bill: BillState; ownerNotified: boolean }> {
   const form = new FormData();
   form.append('personId', personId);
   form.append('file', file);
-  if (note) form.append('note', note);
+  if (options?.note) form.append('note', options.note);
+  if (options?.qrPayload) form.append('qrPayload', options.qrPayload);
 
   const res = await fetch(`/api/bills/${encodeURIComponent(billId)}/slips`, {
     method: 'POST',
@@ -246,6 +288,20 @@ export async function uploadPaymentSlip(
     throw new ApiError(payload?.error || `อัปโหลดสลิปไม่สำเร็จ (${res.status})`, res.status);
   }
   return payload as { slip: PaymentSlipRecord; bill: BillState; ownerNotified: boolean };
+}
+
+export async function verifyPaymentSlipByQr(
+  billId: string,
+  slipId: string,
+  qrPayload: string
+): Promise<{ slip: PaymentSlipRecord; bill: BillState }> {
+  return requestJson(
+    `/api/bills/${encodeURIComponent(billId)}/slips/${encodeURIComponent(slipId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'verify_qr', qrPayload }),
+    }
+  );
 }
 
 export async function reviewPaymentSlip(

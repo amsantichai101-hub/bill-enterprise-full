@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Copy, Loader2, RefreshCw, Search, Users, X } from 'lucide-react';
+import { compareBillsByDateDesc } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { getBillDetail, getBills } from '@/lib/repo';
 import { BillListItem, BillState } from '@/lib/types';
@@ -36,7 +37,7 @@ export default function RollForwardModal({
     getBills()
       .then((res) => {
         if (!active) return;
-        setBills(res.bills);
+        setBills(res.bills.slice().sort(compareBillsByDateDesc));
       })
       .catch((err) => {
         if (!active) return;

@@ -9,6 +9,7 @@ import {
   EyeOff,
   Image as ImageIcon,
   QrCode,
+  ShieldCheck,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -159,8 +160,17 @@ export default function MyBillHighlight({
 
           {!isPaid && isCollectionOpen && (
             <p className="my-highlight-hint">
-              เมื่ออัปโหลดสลิป ระบบจะแจ้งเตือนเจ้าของบิลและอัปเดตสถานะเป็น <strong>จ่ายแล้ว</strong> ทันที
+              เมื่ออัปโหลดสลิปที่มี Mini-QR ระบบจะตรวจเลขอ้างอิง QR อัตโนมัติ ยืนยันยอดและแจ้งเตือนเจ้าของบิลทันที
             </p>
+          )}
+
+          {slips[0]?.qrVerification?.verified && (
+            <div className="qr-verified-mini-pill" style={{ marginTop: 8 }}>
+              <ShieldCheck size={13} />
+              <span>
+                ตรวจ QR อ้างอิงแล้ว: {slips[0].qrVerification.sendingBankName} ({slips[0].qrVerification.transRef})
+              </span>
+            </div>
           )}
         </div>
 

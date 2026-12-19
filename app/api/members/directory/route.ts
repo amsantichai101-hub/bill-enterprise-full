@@ -14,6 +14,7 @@ export async function GET() {
       names: members.map((m) => ({
         name: m.name,
         pushEnabled: (m.pushEnabledCount ?? 0) > 0,
+        promptPayNumber: m.promptPayNumber ?? null,
       })),
     });
   } catch (err) {

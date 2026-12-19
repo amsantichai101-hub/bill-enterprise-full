@@ -43,6 +43,7 @@ export async function POST(
     const formData = await request.formData();
     const personId = String(formData.get('personId') || '').trim();
     const note = String(formData.get('note') || '').trim();
+    const qrPayload = String(formData.get('qrPayload') || '').trim();
     const file = formData.get('file');
 
     if (!personId) {
@@ -63,6 +64,7 @@ export async function POST(
       buffer,
       mimeType,
       note,
+      qrPayload: qrPayload || undefined,
     });
 
     if (result.status !== 201) {

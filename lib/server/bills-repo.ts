@@ -8,7 +8,11 @@ import {
   PublicBillOption,
   Session,
 } from '@/lib/types';
-import { isBillCollectionOpen } from '@/lib/bill-helpers';
+import {
+  compareBillsByDateDesc,
+  isBillCollectionOpen,
+  resolveAutoBillStatus,
+} from '@/lib/bill-helpers';
 import { checkBillSavePermission, getBillAccess } from '@/lib/rbac';
 import { formatSupabaseError, getServerSupabase } from '@/lib/server/supabase';
 
@@ -23,6 +27,7 @@ export async function listPublicBillOptions(): Promise<PublicBillOption[]> {
   const { data, error } = await supabase
     .from('bills')
     .select('id, name, event_date, created_at')
+    .order('event_date', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(100);
 
@@ -30,11 +35,19 @@ export async function listPublicBillOptions(): Promise<PublicBillOption[]> {
     throw new Error(formatSupabaseError(error, 'ไม่สามารถดึงรายการบิลได้'));
   }
 
-  return (data ?? []).map((row) => ({
-    id: String(row.id),
-    name: String(row.name || 'ไม่ระบุชื่อบิล'),
-    eventDate: row.event_date ? String(row.event_date) : null,
-  }));
+  return (data ?? [])
+    .slice()
+    .sort((a, b) =>
+      compareBillsByDateDesc(
+        { event_date: a.event_date ? String(a.event_date) : null, created_at: String(a.created_at || '') },
+        { event_date: b.event_date ? String(b.event_date) : null, created_at: String(b.created_at || '') }
+      )
+    )
+    .map((row) => ({
+      id: String(row.id),
+      name: String(row.name || 'ไม่ระบุชื่อบิล'),
+      eventDate: row.event_date ? String(row.event_date) : null,
+    }));
 }
 
 export async function listBillsForSession(session: Session): Promise<BillListItem[]> {
@@ -42,6 +55,7 @@ export async function listBillsForSession(session: Session): Promise<BillListIte
   const { data, error } = await supabase
     .from('bills')
     .select('id, name, event_date, created_at, data, owner_name, status, promptpay_number')
+    .order('event_date', { ascending: false, nullsFirst: false })
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -71,6 +85,7 @@ export async function listBillsForSession(session: Session): Promise<BillListIte
     });
   }
 
+  result.sort(compareBillsByDateDesc);
   return result;
 }
 
@@ -265,6 +280,9 @@ export async function saveBillForSession(
   if (validationError) {
     return { status: 400, error: validationError };
   }
+
+  // Automatically update bill status to 'paid' ('เก็บเงินเรียบร้อยแล้ว') when everyone owing has paid
+  sanitized.status = resolveAutoBillStatus(sanitized);
 
   const supabase = getServerSupabase();
   const billPayload = {

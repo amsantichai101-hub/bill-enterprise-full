@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from '@/lib/server/session';
-import { reviewSlipForSession } from '@/lib/server/slips-store';
+import {
+  reviewSlipForSession,
+  verifyExistingSlipByQrForSession,
+} from '@/lib/server/slips-store';
 
 export async function PATCH(
   request: NextRequest,
@@ -12,11 +15,37 @@ export async function PATCH(
   }
 
   const { id, slipId } = await context.params;
-  let body: { decision?: string };
+  let body: { decision?: string; action?: string; qrPayload?: string };
   try {
-    body = (await request.json()) as { decision?: string };
+    body = (await request.json()) as { decision?: string; action?: string; qrPayload?: string };
   } catch {
     return NextResponse.json({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
+
+  if (body.action === 'verify_qr') {
+    const qrPayload = typeof body.qrPayload === 'string' ? body.qrPayload.trim() : '';
+    if (!qrPayload) {
+      return NextResponse.json({ error: 'กรุณาระบุรหัส QR อ้างอิงจากสลิป' }, { status: 400 });
+    }
+
+    try {
+      const res = await verifyExistingSlipByQrForSession({
+        session,
+        billId: id,
+        slipId,
+        qrPayload,
+      });
+      if (res.status !== 200) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({ slip: res.slip, bill: res.bill });
+    } catch (err) {
+      console.error('[bills/:id/slips/:slipId/PATCH verify_qr]', err);
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'ไม่สามารถตรวจสอบ QR อ้างอิงได้' },
+        { status: 500 }
+      );
+    }
   }
 
   if (body.decision !== 'verified' && body.decision !== 'rejected') {

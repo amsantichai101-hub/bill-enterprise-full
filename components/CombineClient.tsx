@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { BellRing, CheckCircle2, EyeOff, QrCode } from 'lucide-react';
-import { isBillCollectionOpen } from '@/lib/bill-helpers';
+import { compareBillsByDateDesc, isBillCollectionOpen } from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { buildLocalQrProxyPath } from '@/lib/promptpay';
 import { normalizeMemberName } from '@/lib/rbac';
-import { notifyBillMembers } from '@/lib/repo';
+import { getMyMemberProfile, notifyBillMembers } from '@/lib/repo';
 import { BillListItem, Session } from '@/lib/types';
 
 interface PendingDebtItem {
@@ -31,10 +31,12 @@ export default function CombineClient({
 }) {
   const isAdmin = session.role === 'admin';
 
-  // Strictly keep ONLY bills where the current user is the owner (or all for admin)
+  // Strictly keep ONLY bills where the current user is the owner (or all for admin), sorted newest date first
   const ownedBills = useMemo(() => {
-    if (isAdmin) return initialBills;
-    return initialBills.filter((bill) => bill.access.relation === 'owner');
+    const base = isAdmin
+      ? initialBills
+      : initialBills.filter((bill) => bill.access.relation === 'owner');
+    return base.slice().sort(compareBillsByDateDesc);
   }, [initialBills, isAdmin]);
 
   const defaultPromptPay = useMemo(() => {
@@ -43,6 +45,17 @@ export default function CombineClient({
 
   const [selectedMember, setSelectedMember] = useState('');
   const [promptPayNo, setPromptPayNo] = useState(defaultPromptPay);
+
+  useEffect(() => {
+    if (session.role !== 'member') return;
+    getMyMemberProfile()
+      .then((profile) => {
+        if (profile.promptPayNumber) {
+          setPromptPayNo((prev) => prev || profile.promptPayNumber || '');
+        }
+      })
+      .catch(() => undefined);
+  }, [session.role]);
   const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');

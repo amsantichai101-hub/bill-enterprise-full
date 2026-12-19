@@ -126,9 +126,16 @@ export interface MemberRecord {
   normalizedName: string;
   source: 'roster' | 'bill';
   hasPin?: boolean;
+  promptPayNumber?: string | null;
   deviceCount?: number;
   pushEnabledCount?: number;
   createdAt?: string;
+}
+
+export interface MemberDirectoryItem {
+  name: string;
+  pushEnabled: boolean;
+  promptPayNumber?: string | null;
 }
 
 export interface PushSubscriptionJSON {
@@ -151,6 +158,17 @@ export interface MemberDeviceRecord {
   updatedAt: string;
 }
 
+export interface SlipQrVerification {
+  verified: boolean;
+  mode: 'qr_ref' | 'api' | 'none';
+  sendingBankCode?: string;
+  sendingBankName?: string;
+  transRef?: string;
+  verifiedAmount?: number | null;
+  verifiedAt?: string;
+  message?: string;
+}
+
 export interface PaymentSlipRecord {
   id: string;
   billId: string;
@@ -165,6 +183,7 @@ export interface PaymentSlipRecord {
   createdAt: string;
   reviewedAt?: string | null;
   imageUrl: string;
+  qrVerification?: SlipQrVerification | null;
 }
 
 export interface NotificationRecord {

@@ -2,9 +2,25 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, PlusCircle, QrCode, Trash2, Wallet, WalletCards, X } from 'lucide-react';
-import { isBillCollectionOpen, STATUS_LABELS } from '@/lib/bill-helpers';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  PlusCircle,
+  QrCode,
+  Search,
+  Trash2,
+  Wallet,
+  WalletCards,
+  X,
+} from 'lucide-react';
+import {
+  compareBillsByDateDesc,
+  filterBillsBySearchQuery,
+  isBillCollectionOpen,
+  STATUS_LABELS,
+} from '@/lib/bill-helpers';
 import { calculateBill } from '@/lib/calc';
 import { normalizeMemberName } from '@/lib/rbac';
 import { deleteBill, setBillCollectionOpen } from '@/lib/repo';
@@ -29,7 +45,10 @@ export default function HistoryClient({
   initialError?: string;
 }) {
   const router = useRouter();
-  const [items, setItems] = useState<BillListItem[]>(initialBills);
+  const [items, setItems] = useState<BillListItem[]>(() =>
+    initialBills.slice().sort(compareBillsByDateDesc)
+  );
+  const [searchQuery, setSearchQuery] = useState('');
   const [confirmTarget, setConfirmTarget] = useState<{ id: string; name: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -37,8 +56,13 @@ export default function HistoryClient({
   const [error, setError] = useState(initialError);
 
   useEffect(() => {
-    setItems(initialBills);
+    setItems(initialBills.slice().sort(compareBillsByDateDesc));
   }, [initialBills]);
+
+  const filteredItems = useMemo(
+    () => filterBillsBySearchQuery(items, searchQuery),
+    [items, searchQuery]
+  );
 
   const handleToggleCollection = async (item: BillListItem) => {
     const currentlyOpen = item.is_collection_open && isBillCollectionOpen(item.data);
@@ -131,6 +155,38 @@ export default function HistoryClient({
         {notice && <p className="message success">{notice}</p>}
         {error && <p className="message error">{error}</p>}
 
+        {items.length > 0 && (
+          <section className="card history-search-card">
+            <div className="history-search-bar">
+              <Search size={16} className="history-search-icon" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ค้นหาชื่อบิล ชื่อผู้จ่าย (เจ้าของบิล) รายชื่อคน หรือวันที่..."
+                aria-label="ค้นหาบิลในหน้ารายการ"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="history-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="ล้างคำค้นหา"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+            <div className="history-search-meta">
+              <span>
+                {searchQuery.trim()
+                  ? `พบ ${filteredItems.length} จาก ${items.length} บิล`
+                  : `ทั้งหมด ${items.length} บิล • เรียงตามวันที่บิลล่าสุด`}
+              </span>
+            </div>
+          </section>
+        )}
+
         <section className="list">
           {items.length === 0 && (
             <div className="empty-state card">
@@ -145,7 +201,21 @@ export default function HistoryClient({
             </div>
           )}
 
-          {items.map((item) => {
+          {items.length > 0 && filteredItems.length === 0 && (
+            <div className="empty-state card">
+              <h4>ไม่พบบิลที่ตรงกับ &ldquo;{searchQuery.trim()}&rdquo;</h4>
+              <p>ลองค้นหาด้วยชื่อบิล ชื่อผู้จ่าย หรือรายชื่อเพื่อนในบิล</p>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setSearchQuery('')}
+              >
+                แสดงบิลทั้งหมด
+              </button>
+            </div>
+          )}
+
+          {filteredItems.map((item) => {
             const isCompleted = item.status === 'paid';
             const collectionOpen = item.is_collection_open && isBillCollectionOpen(item.data);
             const owner = item.owner_name || '-';

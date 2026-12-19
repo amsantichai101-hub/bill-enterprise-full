@@ -12,6 +12,7 @@ import {
   Printer,
   RefreshCw,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -30,6 +31,7 @@ import {
   newBlankBill,
   normalizeImportedBill,
   parseBillJsonText,
+  resolveAutoBillStatus,
   safeFileName,
   SAMPLE_BILL_JSON,
   SPLIT_MODE_LABELS,
@@ -47,13 +49,16 @@ import {
   reviewPaymentSlip,
   saveBill,
   uploadPaymentSlip,
+  verifyPaymentSlipByQr,
 } from '@/lib/repo';
+import { extractSlipQrFromImageFile } from '@/lib/slip-qr-client';
 import {
   BillState,
   BillStatus,
   Category,
   DrinkTier,
   Item,
+  MemberDirectoryItem,
   PaymentSlipRecord,
   Person,
   SplitMode,
@@ -92,7 +97,8 @@ export default function BillEditor({
   });
   const [slips, setSlips] = useState<PaymentSlipRecord[]>(() => initialSlips ?? EMPTY_SLIPS);
   const [activeSlip, setActiveSlip] = useState<PaymentSlipRecord | null>(null);
-  const [directoryNames, setDirectoryNames] = useState<Array<{ name: string; pushEnabled: boolean }>>([]);
+  const [directoryNames, setDirectoryNames] = useState<MemberDirectoryItem[]>([]);
+  const [linkedPromptPayOwner, setLinkedPromptPayOwner] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [notifying, setNotifying] = useState<'bill_sent' | 'follow_up' | null>(null);
@@ -132,6 +138,32 @@ export default function BillEditor({
       .catch(() => undefined);
   }, [isReadOnly]);
 
+  const promptPayByNormalizedName = useMemo(() => {
+    const map = new Map<string, { name: string; promptPayNumber: string }>();
+    for (const item of directoryNames) {
+      const norm = normalizeMemberName(item.name);
+      if (norm && item.promptPayNumber) {
+        map.set(norm, { name: item.name, promptPayNumber: item.promptPayNumber });
+      }
+    }
+    return map;
+  }, [directoryNames]);
+
+  // Auto-link saved PromptPay for locked/default owner on create screen when promptPayNumber is still empty
+  useEffect(() => {
+    if (isReadOnly || mode !== 'create') return;
+    const ownerCandidate = lockedOwnerName || state.ownerName || '';
+    const norm = normalizeMemberName(ownerCandidate);
+    if (!norm) return;
+    const matched = promptPayByNormalizedName.get(norm);
+    if (!matched) return;
+    setState((prev) => {
+      if (prev.promptPayNumber?.trim()) return prev;
+      return { ...prev, promptPayNumber: matched.promptPayNumber };
+    });
+    setLinkedPromptPayOwner((prev) => prev || matched.name);
+  }, [isReadOnly, mode, lockedOwnerName, state.ownerName, promptPayByNormalizedName]);
+
   const result = useMemo(() => calculateBill(state), [state]);
   const collectionOpen = isBillCollectionOpen(state);
 
@@ -168,9 +200,28 @@ export default function BillEditor({
   }, [slips]);
 
   const updatePerson = (id: string, patch: Partial<Person>) => {
+    setState((prev) => {
+      const next: BillState = {
+        ...prev,
+        people: prev.people.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      };
+      next.status = resolveAutoBillStatus(next);
+      return next;
+    });
+  };
+
+  const handleOwnerNameChange = (nextOwnerName: string) => {
+    const norm = normalizeMemberName(nextOwnerName);
+    const matched = norm ? promptPayByNormalizedName.get(norm) : undefined;
+    if (matched) {
+      setLinkedPromptPayOwner(matched.name);
+    } else {
+      setLinkedPromptPayOwner('');
+    }
     setState((prev) => ({
       ...prev,
-      people: prev.people.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      ownerName: nextOwnerName,
+      ...(matched ? { promptPayNumber: matched.promptPayNumber } : {}),
     }));
   };
 
@@ -297,12 +348,25 @@ export default function BillEditor({
     setMessage('');
     setUploadingPersonId(personId);
     try {
-      const res = await uploadPaymentSlip(state.id, personId, file);
+      const qrPayload = await extractSlipQrFromImageFile(file);
+      const res = await uploadPaymentSlip(state.id, personId, file, {
+        qrPayload: qrPayload || undefined,
+      });
       setSlips((prev) => [res.slip, ...prev]);
       setState((prev) => ({ ...prev, ...res.bill, id: state.id }));
-      setMessage(
-        `อัปโหลดสลิปของ ${res.slip.personName} สำเร็จ ระบบอัปเดตเป็นจ่ายแล้วและแจ้งเตือนเจ้าของบิลเรียบร้อย`
-      );
+      const qr = res.slip.qrVerification;
+      const statusSuffix =
+        res.bill.status === 'paid' ? ' • ทุกคนจ่ายครบแล้ว อัปเดตบิลเป็น "เก็บเงินเรียบร้อยแล้ว"' : '';
+      if (qr?.verified) {
+        setMessage(
+          `ตรวจสลิปอัตโนมัติด้วย QR อ้างอิงสำเร็จ (${qr.sendingBankName || 'ธนาคาร'} • ${qr.transRef}) ยืนยันยอดของ ${res.slip.personName} แล้ว${statusSuffix}`
+        );
+      } else {
+        setMessage(
+          `อัปโหลดสลิปของ ${res.slip.personName} สำเร็จ (ไม่พบ QR อ้างอิงในภาพ รอเจ้าของบิลตรวจสอบ)${statusSuffix}`
+        );
+      }
+      router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'อัปโหลดสลิปไม่สำเร็จ');
     } finally {
@@ -322,13 +386,37 @@ export default function BillEditor({
       setSlips((prev) => prev.map((s) => (s.id === res.slip.id ? res.slip : s)));
       setState((prev) => ({ ...prev, ...res.bill, id: state.id }));
       setActiveSlip(res.slip);
+      const statusSuffix =
+        res.bill.status === 'paid' ? ' • อัปเดตสถานะบิลเป็น "เก็บเงินเรียบร้อยแล้ว"' : '';
       setMessage(
         decision === 'verified'
-          ? `ยืนยันรับเงินจาก ${slip.personName} เรียบร้อยแล้ว`
+          ? `ยืนยันรับเงินจาก ${slip.personName} เรียบร้อยแล้ว${statusSuffix}`
           : `ย้อนสถานะของ ${slip.personName} เป็นค้างจ่ายและส่งแจ้งเตือนแล้ว`
       );
+      router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'อัปเดตสถานะสลิปไม่สำเร็จ');
+    } finally {
+      setReviewingSlip(false);
+    }
+  };
+
+  const handleVerifySlipQr = async (slip: PaymentSlipRecord, qrPayload: string) => {
+    if (!state.id) return;
+    setReviewingSlip(true);
+    setErrorMsg('');
+    try {
+      const res = await verifyPaymentSlipByQr(state.id, slip.id, qrPayload);
+      setSlips((prev) => prev.map((s) => (s.id === res.slip.id ? res.slip : s)));
+      setState((prev) => ({ ...prev, ...res.bill, id: state.id }));
+      setActiveSlip(res.slip);
+      const qr = res.slip.qrVerification;
+      setMessage(
+        `ตรวจสลิปด้วย QR อ้างอิง ${qr?.transRef || ''} (${qr?.sendingBankName || 'ธนาคาร'}) สำเร็จแล้ว`
+      );
+      router.refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'ตรวจสอบ QR อ้างอิงไม่สำเร็จ');
     } finally {
       setReviewingSlip(false);
     }
@@ -384,11 +472,18 @@ export default function BillEditor({
     try {
       const imported = parseBillJsonText(pasteJsonText, lockedOwnerName);
       if (state.id) imported.id = state.id;
+      if (!imported.promptPayNumber && imported.ownerName) {
+        const matched = promptPayByNormalizedName.get(normalizeMemberName(imported.ownerName));
+        if (matched) {
+          imported.promptPayNumber = matched.promptPayNumber;
+          setLinkedPromptPayOwner(matched.name);
+        }
+      }
       setState(imported);
       setPasteJsonOpen(false);
       setPasteJsonText('');
       setMessage(
-        `นำเข้าบิลจาก JSON สำเร็จ (${imported.people.length} คน, ${imported.items.length} รายการ)`
+        `นำเข้าบิลจาก JSON สำเร็จ (วันที่ ${imported.eventDate} • ${imported.people.length} คน, ${imported.items.length} รายการ)`
       );
     } catch (err) {
       setPasteJsonError(
@@ -429,8 +524,15 @@ export default function BillEditor({
       const raw = JSON.parse(await file.text()) as unknown;
       const imported = normalizeImportedBill(raw, lockedOwnerName);
       if (state.id) imported.id = state.id;
+      if (!imported.promptPayNumber && imported.ownerName) {
+        const matched = promptPayByNormalizedName.get(normalizeMemberName(imported.ownerName));
+        if (matched) {
+          imported.promptPayNumber = matched.promptPayNumber;
+          setLinkedPromptPayOwner(matched.name);
+        }
+      }
       setState(imported);
-      setMessage(`นำเข้า JSON สำเร็จ: ${file.name}`);
+      setMessage(`นำเข้า JSON สำเร็จ: ${file.name} (วันที่ ${imported.eventDate})`);
     } catch (err) {
       setErrorMsg(`นำเข้า JSON ไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไฟล์ไม่ถูกต้อง'}`);
     }
@@ -776,7 +878,7 @@ export default function BillEditor({
                   disabled={isReadOnly || Boolean(lockedOwnerName)}
                   list="webill-members-list"
                   value={lockedOwnerName || state.ownerName || ''}
-                  onChange={(e) => setState({ ...state, ownerName: e.target.value })}
+                  onChange={(e) => handleOwnerNameChange(e.target.value)}
                   placeholder="เช่น ต้น, พลอย"
                 />
               </label>
@@ -801,9 +903,17 @@ export default function BillEditor({
                 <input
                   disabled={isReadOnly}
                   value={state.promptPayNumber || ''}
-                  onChange={(e) => setState({ ...state, promptPayNumber: e.target.value })}
+                  onChange={(e) => {
+                    setLinkedPromptPayOwner('');
+                    setState({ ...state, promptPayNumber: e.target.value });
+                  }}
                   placeholder="เบอร์โทร 10 หลัก หรือบัตรประชาชน 13 หลัก"
                 />
+                {linkedPromptPayOwner && state.promptPayNumber && (
+                  <small className="promptpay-linked-hint">
+                    เชื่อมพร้อมเพย์ของ &ldquo;{linkedPromptPayOwner}&rdquo; อัตโนมัติ
+                  </small>
+                )}
               </label>
 
               <div className="collection-toggle-field">
@@ -982,6 +1092,15 @@ export default function BillEditor({
                             <ImageIcon size={13} />
                             <span>ดูสลิป ({personSlips.length})</span>
                           </button>
+                        )}
+
+                        {personSlips[0]?.qrVerification?.verified && (
+                          <span className="qr-verified-mini-pill">
+                            <ShieldCheck size={12} />
+                            <span>
+                              QR ตรวจแล้ว • {personSlips[0].qrVerification.transRef}
+                            </span>
+                          </span>
                         )}
                       </div>
 
@@ -1648,9 +1767,15 @@ export default function BillEditor({
         <SlipViewerModal
           slip={activeSlip}
           canReview={canReviewSlips}
+          canVerifyQr={Boolean(
+            activeSlip &&
+              currentUserName &&
+              normalizeMemberName(activeSlip.personName) === normalizeMemberName(currentUserName)
+          )}
           busy={reviewingSlip}
           onClose={() => setActiveSlip(null)}
           onReview={handleReviewSlip}
+          onVerifyQr={handleVerifySlipQr}
         />
 
         <RollForwardModal

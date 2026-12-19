@@ -10,6 +10,7 @@ import {
   Download,
   Home,
   LogOut,
+  Pencil,
   PlusCircle,
   ReceiptText,
   Share2,
@@ -30,6 +31,7 @@ import {
 } from '@/lib/repo';
 import { NotificationRecord, Session } from '@/lib/types';
 import ShareAppModal from '@/components/ShareAppModal';
+import MemberProfileModal from '@/components/MemberProfileModal';
 import PwaInstallPrompt, { usePwaInstall } from '@/components/PwaInstallPrompt';
 import { WeBillBrand } from '@/components/WeBillLogo';
 
@@ -40,7 +42,13 @@ export default function AppHeader({ session }: { session: Session | null }) {
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [displayNameOverride, setDisplayNameOverride] = useState<string | null>(null);
   const pwa = usePwaInstall();
+
+  useEffect(() => {
+    setDisplayNameOverride(null);
+  }, [session?.displayName]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loadingNotif, setLoadingNotif] = useState(false);
@@ -252,12 +260,33 @@ export default function AppHeader({ session }: { session: Session | null }) {
                   </button>
                 </div>
 
-                <span className={`role-badge role-${session.role}`}>
-                  {session.role === 'admin' ? <ShieldCheck size={14} /> : <User size={14} />}
-                  <span className="role-badge-text">
-                    {session.role === 'admin' ? 'แอดมิน' : session.displayName}
+                {session.role === 'member' ? (
+                  <button
+                    type="button"
+                    className="role-badge role-member role-badge-btn"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      setShareOpen(false);
+                      pwa.closeGuideModal();
+                      setProfileOpen(true);
+                    }}
+                    title="แก้ไขชื่อ, PIN และพร้อมเพย์ของฉัน"
+                    aria-label="แก้ไขข้อมูลส่วนตัว"
+                  >
+                    <User size={14} />
+                    <span className="role-badge-text">
+                      {displayNameOverride || session.displayName}
+                    </span>
+                    <Pencil size={11} className="role-badge-edit-icon" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span className={`role-badge role-${session.role}`}>
+                    {session.role === 'admin' ? <ShieldCheck size={14} /> : <User size={14} />}
+                    <span className="role-badge-text">
+                      {session.role === 'admin' ? 'แอดมิน' : session.displayName}
+                    </span>
                   </span>
-                </span>
+                )}
 
                 <button
                   type="button"
@@ -280,6 +309,13 @@ export default function AppHeader({ session }: { session: Session | null }) {
       </header>
 
       <ShareAppModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      {session?.role === 'member' && (
+        <MemberProfileModal
+          open={profileOpen}
+          onClose={() => setProfileOpen(false)}
+          onUpdated={(member) => setDisplayNameOverride(member.name)}
+        />
+      )}
       <PwaInstallPrompt pwa={pwa} hasMobileTabbar={Boolean(session)} />
 
       {session && notifOpen && (
