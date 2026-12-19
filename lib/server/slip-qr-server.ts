@@ -212,5 +212,74 @@ export async function verifySlipWithExternalApiIfConfigured(input: {
     }
   }
 
+  const easySlipKey = process.env.EASYSLIP_API_KEY?.trim();
+  const easySlipUrl =
+    process.env.EASYSLIP_API_URL?.trim() || 'https://developer.easyslip.com/api/v1/verify';
+
+  if (easySlipKey) {
+    try {
+      const url = new URL(easySlipUrl);
+      url.searchParams.set('payload', input.qrPayload);
+      const res = await fetch(url.toString(), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${easySlipKey}`,
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        status?: number;
+        message?: string;
+        data?: {
+          amount?: { amount?: number };
+          receiver?: { account?: { proxy?: { account?: string }; bank?: { account?: string } } };
+        };
+      };
+
+      if (!res.ok || body.status !== 200 || !body.data) {
+        return {
+          configured: true,
+          verified: false,
+          error: body.message || 'ตรวจสอบสลิปผ่าน EasySlip ไม่ผ่าน',
+        };
+      }
+
+      const verifiedAmount =
+        typeof body.data.amount?.amount === 'number' ? body.data.amount.amount : null;
+      if (
+        verifiedAmount !== null &&
+        input.expectedAmount > 0 &&
+        Math.abs(verifiedAmount - input.expectedAmount) > 0.01
+      ) {
+        return {
+          configured: true,
+          verified: false,
+          amount: verifiedAmount,
+          error: `ยอดโอนในสลิป (฿${verifiedAmount.toLocaleString()}) ไม่ตรงกับยอดที่ต้องชำระ (฿${input.expectedAmount.toLocaleString()})`,
+        };
+      }
+
+      const expectedDigits = normalizePromptPayId(input.expectedPromptPay);
+      const receiverProxy =
+        body.data.receiver?.account?.proxy?.account?.replace(/[^0-9]/g, '') || '';
+      if (expectedDigits && receiverProxy.length >= 4) {
+        const tail = expectedDigits.slice(-4);
+        if (!receiverProxy.endsWith(tail)) {
+          return {
+            configured: true,
+            verified: false,
+            amount: verifiedAmount,
+            error: 'บัญชีผู้รับเงินในสลิปไม่ตรงกับหมายเลขพร้อมเพย์ของบิลนี้',
+          };
+        }
+      }
+
+      return { configured: true, verified: true, amount: verifiedAmount };
+    } catch {
+      return { configured: false };
+    }
+  }
+
   return { configured: false };
 }

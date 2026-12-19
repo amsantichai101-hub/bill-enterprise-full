@@ -9,10 +9,13 @@ import {
 } from '@/lib/bill-helpers';
 import {
   buildThaiSlipQrPayload,
+  computeCrc16Ccitt,
   parseSlipNote,
   parseThaiSlipQr,
   serializeSlipNote,
 } from '@/lib/slip-qr';
+import { buildPromptPayPayload } from '@/lib/promptpay';
+import { analyzeSlipOcrText, extractAmountsFromOcrText } from '@/lib/slip-ocr';
 import { decodeSlipQrFromBuffer } from '@/lib/server/slip-qr-server';
 import { validateOptionalPin, validateOptionalPromptPay } from '@/lib/server/members-store';
 import { BillListItem, BillState } from '@/lib/types';
@@ -175,5 +178,57 @@ describe('Bill date sorting, auto status completion, search, and JSON date parsi
     expect(validateOptionalPin('1234')).toBe('1234');
     expect(validateOptionalPin('')).toBe('');
     expect(() => validateOptionalPin('12')).toThrow();
+  });
+});
+
+describe('Local EMVCo PromptPay QR payload & automatic Slip OCR parsing', () => {
+  it('builds valid EMVCo PromptPay payload with Tag 54 amount and valid CRC-16', () => {
+    const payload = buildPromptPayPayload('099-676-0414', 250.5);
+    expect(payload).not.toBeNull();
+    expect(payload?.startsWith('00020101021229370016A00000067701011101130066996760414')).toBe(
+      true
+    );
+    expect(payload).toContain('5303764');
+    expect(payload).toContain('5406250.50');
+    expect(payload).toContain('5802TH');
+
+    const bodyForCrc = payload!.slice(0, -4);
+    const crc = payload!.slice(-4);
+    expect(crc).toBe(computeCrc16Ccitt(bodyForCrc));
+
+    const staticPayload = buildPromptPayPayload('1100700123456');
+    expect(staticPayload).toContain('010211');
+    expect(staticPayload).toContain('02131100700123456');
+    expect(staticPayload).not.toContain('540');
+  });
+
+  it('extracts slip amounts cleanly while ignoring Thai time notation and dates', () => {
+    const sample = `
+      Transfer Successful
+      19.12.2026 14.35 น.
+      PromptPay xxx-xxx-0414
+      Amount 1,250.50 THB
+      Fee 0.00 THB
+      Ref 202612199876543210
+    `;
+    const amounts = extractAmountsFromOcrText(sample);
+    expect(amounts).toEqual([1250.5, 0]);
+
+    const matched = analyzeSlipOcrText(sample, 1250.5, '0996760414');
+    expect(matched.amountMatched).toBe(true);
+    expect(matched.matchedAmount).toBe(1250.5);
+    expect(matched.receiverMatched).toBe(true);
+    expect(matched.hasSlipSignals).toBe(true);
+
+    const mismatched = analyzeSlipOcrText(sample, 500, '0996760414');
+    expect(mismatched.amountMatched).toBe(false);
+    expect(mismatched.primaryDetectedAmount).toBe(1250.5);
+  });
+
+  it('matches masked PromptPay last-digit format (xxx-xxx-041x)', () => {
+    const sample = 'KPLUS Successful xxx-xxx-041x 320.00 THB Fee 0.00';
+    const res = analyzeSlipOcrText(sample, 320, '0996760414');
+    expect(res.amountMatched).toBe(true);
+    expect(res.receiverMatched).toBe(true);
   });
 });

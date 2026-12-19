@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { buildPromptPayQrUrl } from '@/lib/promptpay';
+import QRCode from 'qrcode';
+import { buildPromptPayPayload } from '@/lib/promptpay';
 import { getServerSession } from '@/lib/server/session';
 
 export async function GET(request: NextRequest) {
@@ -10,28 +11,32 @@ export async function GET(request: NextRequest) {
 
   const id = request.nextUrl.searchParams.get('id');
   const amount = request.nextUrl.searchParams.get('amount');
-  const targetUrl = buildPromptPayQrUrl(id, amount);
+  const payload = buildPromptPayPayload(id, amount);
 
-  if (!targetUrl) {
+  if (!payload) {
     return NextResponse.json({ error: 'Invalid PromptPay ID or amount' }, { status: 400 });
   }
 
   try {
-    const upstream = await fetch(targetUrl, {
-      signal: AbortSignal.timeout(8000),
+    const pngBuffer = await QRCode.toBuffer(payload, {
+      type: 'png',
+      width: 320,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff',
+      },
     });
-    if (!upstream.ok) {
-      return NextResponse.json({ error: 'Failed to generate QR' }, { status: 502 });
-    }
-    const arrayBuffer = await upstream.arrayBuffer();
-    return new NextResponse(arrayBuffer, {
+
+    return new NextResponse(new Uint8Array(pngBuffer), {
       headers: {
-        'Content-Type': upstream.headers.get('content-type') || 'image/png',
+        'Content-Type': 'image/png',
         'Cache-Control': 'private, max-age=3600',
       },
     });
   } catch (err) {
     console.error('[api/qr]', err);
-    return NextResponse.json({ error: 'QR service unavailable' }, { status: 502 });
+    return NextResponse.json({ error: 'QR generation failed' }, { status: 500 });
   }
 }

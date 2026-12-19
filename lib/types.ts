@@ -160,11 +160,15 @@ export interface MemberDeviceRecord {
 
 export interface SlipQrVerification {
   verified: boolean;
-  mode: 'qr_ref' | 'api' | 'none';
+  mode: 'qr_ref' | 'qr_ocr' | 'ocr' | 'api' | 'none';
   sendingBankCode?: string;
   sendingBankName?: string;
   transRef?: string;
   verifiedAmount?: number | null;
+  ocrAmounts?: number[];
+  amountMatched?: boolean | null;
+  receiverMatched?: boolean | null;
+  imageHash?: string;
   verifiedAt?: string;
   message?: string;
 }

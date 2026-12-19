@@ -160,7 +160,7 @@ export default function MyBillHighlight({
 
           {!isPaid && isCollectionOpen && (
             <p className="my-highlight-hint">
-              เมื่ออัปโหลดสลิปที่มี Mini-QR ระบบจะตรวจเลขอ้างอิง QR อัตโนมัติ ยืนยันยอดและแจ้งเตือนเจ้าของบิลทันที
+              อัปโหลดภาพสลิปได้เลยโดยไม่ต้องกรอกข้อมูลเพิ่ม ระบบจะอ่านยอดเงิน เลขพร้อมเพย์ และ Mini-QR อัตโนมัติ หากตรงครบจะยืนยันจ่ายแล้วทันที
             </p>
           )}
 
@@ -168,7 +168,9 @@ export default function MyBillHighlight({
             <div className="qr-verified-mini-pill" style={{ marginTop: 8 }}>
               <ShieldCheck size={13} />
               <span>
-                ตรวจ QR อ้างอิงแล้ว: {slips[0].qrVerification.sendingBankName} ({slips[0].qrVerification.transRef})
+                {slips[0].qrVerification.transRef
+                  ? `ตรวจอัตโนมัติผ่าน: ${slips[0].qrVerification.sendingBankName} (${slips[0].qrVerification.transRef})`
+                  : slips[0].qrVerification.message || 'ตรวจสลิปอัตโนมัติผ่านแล้ว'}
               </span>
             </div>
           )}

@@ -131,3 +131,47 @@ export async function extractSlipQrFromImageFile(file: File): Promise<string | n
     source?.cleanup();
   }
 }
+
+/**
+ * Normalizes HEIC/HEIF slip photos to standard JPEG on the browser canvas so
+ * server-side QR decoding and OCR work reliably for iPhone screenshots.
+ */
+export async function normalizeSlipImageForUpload(file: File): Promise<File> {
+  if (typeof window === 'undefined' || !file) return file;
+  const lowerType = (file.type || '').toLowerCase();
+  const lowerName = (file.name || '').toLowerCase();
+  const isHeic =
+    lowerType.includes('heic') ||
+    lowerType.includes('heif') ||
+    lowerName.endsWith('.heic') ||
+    lowerName.endsWith('.heif');
+  if (!isHeic) return file;
+
+  let source: Awaited<ReturnType<typeof loadImageSource>> | null = null;
+  try {
+    source = await loadImageSource(file);
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(source.width, source.height, 1));
+    const width = Math.max(1, Math.round(source.width * scale));
+    const height = Math.max(1, Math.round(source.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    source.drawTo(ctx, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.92)
+    );
+    if (!blob) return file;
+    const baseName = file.name.replace(/\.(heic|heif)$/i, '') || 'slip';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  } finally {
+    source?.cleanup();
+  }
+}

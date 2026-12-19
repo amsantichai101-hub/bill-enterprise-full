@@ -8,6 +8,7 @@ import {
   ReceiptText,
   Sparkles,
   Upload,
+  Users,
   Wallet,
   WalletCards,
 } from 'lucide-react';
@@ -72,6 +73,12 @@ export default async function HomePage() {
                   <WalletCards size={15} />
                   <span>รวมบิลเรียกเก็บ</span>
                 </Link>
+                {session.role === 'admin' && (
+                  <Link href="/admin/members" className="quick-chip">
+                    <Users size={15} />
+                    <span>จัดการสมาชิก</span>
+                  </Link>
+                )}
               </div>
             )}
           </div>

@@ -19,6 +19,7 @@ import {
 } from '@/lib/types';
 import { getBillDetailForSession } from '@/lib/server/bills-repo';
 import { dispatchNotificationToMember } from '@/lib/server/notifications-store';
+import { analyzeSlipBufferWithOcr } from '@/lib/server/slip-ocr-server';
 import {
   decodeSlipQrFromBuffer,
   verifySlipWithExternalApiIfConfigured,
@@ -194,6 +195,42 @@ async function findDuplicateSlipByQrRef(
   return null;
 }
 
+async function findDuplicateSlipByImageHash(
+  imageHash: string,
+  excludeSlipId?: string
+): Promise<StoredSlipRow | null> {
+  const target = imageHash.trim().toLowerCase();
+  if (!target) return null;
+
+  const matches = (row: StoredSlipRow) => {
+    if (excludeSlipId && row.id === excludeSlipId) return false;
+    if (row.status === 'rejected') return false;
+    return row.qrVerification?.imageHash?.trim().toLowerCase() === target;
+  };
+
+  const supabase = getServerSupabase();
+  const { data, error } = await supabase
+    .from('payment_slips')
+    .select('*')
+    .neq('status', 'rejected')
+    .order('created_at', { ascending: false })
+    .limit(500);
+
+  if (!error && data) {
+    for (const raw of data) {
+      const mapped = mapSupabaseSlipRow(raw as Record<string, unknown>);
+      if (matches(mapped)) return mapped;
+    }
+  }
+
+  const local = await readLocalSlips();
+  for (const row of local) {
+    if (matches(row)) return row;
+  }
+
+  return null;
+}
+
 async function storeSlipBinary(
   slipId: string,
   billId: string,
@@ -291,86 +328,223 @@ async function updatePersonPaidInBill(
   return nextBill;
 }
 
-async function verifyQrPayloadForBill(input: {
-  rawQrPayload: string | null | undefined;
+function formatBahtPlain(amount: number): string {
+  return `฿${amount.toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+async function verifySlipAutomatically(input: {
+  buffer?: Buffer | null;
+  mimeType?: string;
+  rawQrPayload?: string | null;
   expectedAmount: number;
   expectedPromptPay?: string | null;
   excludeSlipId?: string;
 }): Promise<
-  | { ok: true; verification: SlipQrVerification; autoVerified: boolean }
+  | { ok: true; verification: SlipQrVerification; autoVerified: boolean; markPaid: boolean; effectiveQrPayload: string }
   | { ok: false; status: 400 | 409; error: string }
 > {
-  const raw = (input.rawQrPayload ?? '').trim();
-  if (!raw) {
-    return {
-      ok: true,
-      autoVerified: false,
-      verification: {
-        verified: false,
-        mode: 'none',
-        message: 'ไม่พบ QR อ้างอิงในภาพสลิป (รอเจ้าของบิลตรวจสอบด้วยตา)',
-      },
-    };
+  const imageHash = input.buffer
+    ? crypto.createHash('sha256').update(input.buffer).digest('hex').slice(0, 32)
+    : undefined;
+
+  if (imageHash) {
+    const duplicateImage = await findDuplicateSlipByImageHash(imageHash, input.excludeSlipId);
+    if (duplicateImage) {
+      return {
+        ok: false,
+        status: 409,
+        error: `สลิปซ้ำ! ภาพสลิปนี้ถูกใช้ยืนยันไปแล้วโดย ${duplicateImage.personName}`,
+      };
+    }
   }
 
-  const parsed = parseThaiSlipQr(raw);
-  if (!parsed) {
-    return {
-      ok: true,
-      autoVerified: false,
-      verification: {
-        verified: false,
-        mode: 'none',
-        message: 'พบ QR ในภาพแต่ไม่ใช่รูปแบบ Mini-QR สลิปธนาคารไทยที่ถูกต้อง (รอเจ้าของบิลตรวจสอบ)',
-      },
-    };
+  // 1. Extract Mini-QR (prefer server decode from image buffer, fallback to client-decoded payload)
+  const serverDecodedQr =
+    input.buffer && input.mimeType
+      ? decodeSlipQrFromBuffer(input.buffer, input.mimeType)
+      : null;
+  const effectiveQrPayload = (serverDecodedQr || input.rawQrPayload || '').trim();
+  const parsed = effectiveQrPayload ? parseThaiSlipQr(effectiveQrPayload) : null;
+
+  if (parsed) {
+    const duplicate = await findDuplicateSlipByQrRef(
+      parsed.sendingBankCode,
+      parsed.transRef,
+      input.excludeSlipId
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        status: 409,
+        error: `สลิปซ้ำ! เลขอ้างอิง ${parsed.transRef} (${parsed.sendingBankName}) ถูกใช้ยืนยันไปแล้วโดย ${duplicate.personName}`,
+      };
+    }
+
+    // 2. Authoritative Bank API check when configured (SlipOK / EasySlip)
+    const apiResult = await verifySlipWithExternalApiIfConfigured({
+      qrPayload: parsed.rawPayload,
+      expectedAmount: input.expectedAmount,
+      expectedPromptPay: input.expectedPromptPay,
+    });
+
+    if (apiResult.configured && !apiResult.verified) {
+      return {
+        ok: false,
+        status: 400,
+        error: apiResult.error || 'ตรวจสอบสลิปผ่านระบบธนาคารไม่ผ่าน กรุณาตรวจสอบยอดโอนและบัญชีผู้รับ',
+      };
+    }
+
+    if (apiResult.configured && apiResult.verified) {
+      const now = new Date().toISOString();
+      return {
+        ok: true,
+        autoVerified: true,
+        markPaid: true,
+        effectiveQrPayload: parsed.rawPayload,
+        verification: {
+          verified: true,
+          mode: 'api',
+          sendingBankCode: parsed.sendingBankCode,
+          sendingBankName: parsed.sendingBankName,
+          transRef: parsed.transRef,
+          verifiedAmount: apiResult.amount ?? input.expectedAmount,
+          amountMatched: true,
+          receiverMatched: true,
+          imageHash,
+          verifiedAt: now,
+          message: `ตรวจสลิปอัตโนมัติผ่านธนาคารสำเร็จ (${parsed.sendingBankName} · ${parsed.transRef})`,
+        },
+      };
+    }
   }
 
-  const duplicate = await findDuplicateSlipByQrRef(
-    parsed.sendingBankCode,
-    parsed.transRef,
-    input.excludeSlipId
-  );
-  if (duplicate) {
-    return {
-      ok: false,
-      status: 409,
-      error: `สลิปซ้ำ! เลขอ้างอิง ${parsed.transRef} (${parsed.sendingBankName}) ถูกใช้ยืนยันไปแล้วโดย ${duplicate.personName}`,
-    };
-  }
-
-  const apiResult = await verifySlipWithExternalApiIfConfigured({
-    qrPayload: parsed.rawPayload,
-    expectedAmount: input.expectedAmount,
-    expectedPromptPay: input.expectedPromptPay,
-  });
-
-  if (apiResult.configured && !apiResult.verified) {
-    return {
-      ok: false,
-      status: 400,
-      error: apiResult.error || 'ตรวจสอบสลิปผ่านระบบธนาคารไม่ผ่าน กรุณาตรวจสอบยอดโอนและบัญชีผู้รับ',
-    };
-  }
+  // 3. Automatic server-side OCR on the slip image (reads amount & PromptPay suffix with zero user input)
+  const ocr =
+    input.buffer && input.mimeType
+      ? await analyzeSlipBufferWithOcr({
+          buffer: input.buffer,
+          mimeType: input.mimeType,
+          expectedAmount: input.expectedAmount,
+          expectedPromptPay: input.expectedPromptPay,
+        })
+      : null;
 
   const now = new Date().toISOString();
-  const mode: 'api' | 'qr_ref' = apiResult.configured && apiResult.verified ? 'api' : 'qr_ref';
 
+  // Case A: OCR explicitly detected monetary amount(s) that DO NOT match expected bill amount -> hold for review
+  if (ocr && ocr.amountMatched === false && input.expectedAmount > 0) {
+    const detectedStr =
+      ocr.primaryDetectedAmount !== null ? formatBahtPlain(ocr.primaryDetectedAmount) : 'ไม่ระบุ';
+    return {
+      ok: true,
+      autoVerified: false,
+      markPaid: false,
+      effectiveQrPayload,
+      verification: {
+        verified: false,
+        mode: 'none',
+        sendingBankCode: parsed?.sendingBankCode,
+        sendingBankName: parsed?.sendingBankName,
+        transRef: parsed?.transRef,
+        verifiedAmount: ocr.primaryDetectedAmount,
+        ocrAmounts: ocr.nonZeroAmounts,
+        amountMatched: false,
+        receiverMatched: ocr.receiverMatched,
+        imageHash,
+        message: `ยอดเงินที่อ่านจากสลิป (${detectedStr}) ไม่ตรงกับยอดที่ต้องชำระ (${formatBahtPlain(input.expectedAmount)}) · รอเจ้าของบิลตรวจสอบ`,
+      },
+    };
+  }
+
+  // Case B: Valid Mini-QR + OCR confirmed exact amount -> strongest local auto-verification
+  if (parsed && ocr?.amountMatched === true) {
+    const ppSuffix = ocr.receiverMatched ? ' · ตรงเลขพร้อมเพย์' : '';
+    return {
+      ok: true,
+      autoVerified: true,
+      markPaid: true,
+      effectiveQrPayload: parsed.rawPayload,
+      verification: {
+        verified: true,
+        mode: 'qr_ocr',
+        sendingBankCode: parsed.sendingBankCode,
+        sendingBankName: parsed.sendingBankName,
+        transRef: parsed.transRef,
+        verifiedAmount: ocr.matchedAmount ?? input.expectedAmount,
+        ocrAmounts: ocr.nonZeroAmounts,
+        amountMatched: true,
+        receiverMatched: ocr.receiverMatched,
+        imageHash,
+        verifiedAt: now,
+        message: `ตรวจสลิปอัตโนมัติผ่านครบ (ยอดตรง ${formatBahtPlain(ocr.matchedAmount ?? input.expectedAmount)} · ${parsed.sendingBankName} · ${parsed.transRef}${ppSuffix})`,
+      },
+    };
+  }
+
+  // Case C: No Mini-QR (e.g. cropped/low-res QR), but OCR confirmed exact amount + slip/PromptPay signals
+  if (!parsed && ocr?.amountMatched === true && (ocr.receiverMatched === true || ocr.hasSlipSignals)) {
+    const ppSuffix = ocr.receiverMatched ? ' · ตรงเลขพร้อมเพย์' : '';
+    return {
+      ok: true,
+      autoVerified: true,
+      markPaid: true,
+      effectiveQrPayload,
+      verification: {
+        verified: true,
+        mode: 'ocr',
+        verifiedAmount: ocr.matchedAmount ?? input.expectedAmount,
+        ocrAmounts: ocr.nonZeroAmounts,
+        amountMatched: true,
+        receiverMatched: ocr.receiverMatched,
+        imageHash,
+        verifiedAt: now,
+        message: `อ่านรายการในสลิปอัตโนมัติผ่าน (ยอดโอนตรง ${formatBahtPlain(ocr.matchedAmount ?? input.expectedAmount)}${ppSuffix})`,
+      },
+    };
+  }
+
+  // Case D: Valid Mini-QR, but OCR could not read text from image (e.g. stylized font / timeout)
+  if (parsed) {
+    return {
+      ok: true,
+      autoVerified: true,
+      markPaid: true,
+      effectiveQrPayload: parsed.rawPayload,
+      verification: {
+        verified: true,
+        mode: 'qr_ref',
+        sendingBankCode: parsed.sendingBankCode,
+        sendingBankName: parsed.sendingBankName,
+        transRef: parsed.transRef,
+        verifiedAmount: null,
+        ocrAmounts: ocr?.nonZeroAmounts,
+        amountMatched: null,
+        receiverMatched: ocr?.receiverMatched ?? null,
+        imageHash,
+        verifiedAt: now,
+        message: `ตรวจเลขอ้างอิง QR อัตโนมัติสำเร็จ (${parsed.sendingBankName} · ${parsed.transRef})`,
+      },
+    };
+  }
+
+  // Case E: Neither Mini-QR nor OCR could verify the slip -> store for owner review without false auto-verify
   return {
     ok: true,
-    autoVerified: true,
+    autoVerified: false,
+    markPaid: false,
+    effectiveQrPayload,
     verification: {
-      verified: true,
-      mode,
-      sendingBankCode: parsed.sendingBankCode,
-      sendingBankName: parsed.sendingBankName,
-      transRef: parsed.transRef,
-      verifiedAmount: apiResult.amount ?? null,
-      verifiedAt: now,
-      message:
-        mode === 'api'
-          ? `ตรวจสลิปอัตโนมัติผ่านธนาคารสำเร็จ (${parsed.sendingBankName} • ${parsed.transRef})`
-          : `ตรวจเลขอ้างอิง QR อัตโนมัติสำเร็จ (${parsed.sendingBankName} • ${parsed.transRef})`,
+      verified: false,
+      mode: 'none',
+      ocrAmounts: ocr?.nonZeroAmounts,
+      amountMatched: ocr?.amountMatched ?? null,
+      receiverMatched: ocr?.receiverMatched ?? null,
+      imageHash,
+      message: 'ไม่สามารถอ่านยอดเงินหรือ Mini-QR จากภาพสลิปได้ชัดเจน (รอเจ้าของบิลตรวจสอบ)',
     },
   };
 }
@@ -421,26 +595,25 @@ export async function uploadPaymentSlipForSession(input: {
   const row = calc.rows.find((r) => r.personId === person.id);
   const amount = row ? row.total : 0;
 
-  // Prefer server-decoded QR directly from uploaded image buffer; fallback to client-decoded payload
-  const serverDecodedQr = decodeSlipQrFromBuffer(buffer, mimeType);
-  const effectiveQrPayload = serverDecodedQr || qrPayload?.trim() || '';
-
-  const qrCheck = await verifyQrPayloadForBill({
-    rawQrPayload: effectiveQrPayload,
+  const autoCheck = await verifySlipAutomatically({
+    buffer,
+    mimeType,
+    rawQrPayload: qrPayload,
     expectedAmount: amount,
     expectedPromptPay: bill.promptPayNumber,
   });
 
-  if (!qrCheck.ok) {
-    return { status: qrCheck.status, error: qrCheck.error };
+  if (!autoCheck.ok) {
+    return { status: autoCheck.status, error: autoCheck.error };
   }
 
+  const effectiveQrPayload = autoCheck.effectiveQrPayload;
   const slipId = crypto.randomUUID();
   const storagePath = await storeSlipBinary(slipId, billId, buffer, mimeType);
   const now = new Date().toISOString();
-  const initialStatus: SlipStatus = qrCheck.autoVerified ? 'verified' : 'submitted';
+  const initialStatus: SlipStatus = autoCheck.autoVerified ? 'verified' : 'submitted';
   const cleanUserNote = note?.trim() || '';
-  const encodedNote = serializeSlipNote(cleanUserNote, qrCheck.verification);
+  const encodedNote = serializeSlipNote(cleanUserNote, autoCheck.verification);
 
   const rowToStore: StoredSlipRow = {
     id: slipId,
@@ -454,8 +627,8 @@ export async function uploadPaymentSlipForSession(input: {
     note: cleanUserNote,
     status: initialStatus,
     createdAt: now,
-    reviewedAt: qrCheck.autoVerified ? now : null,
-    qrVerification: qrCheck.verification,
+    reviewedAt: autoCheck.autoVerified ? now : null,
+    qrVerification: autoCheck.verification,
   };
 
   const supabase = getServerSupabase();
@@ -470,18 +643,18 @@ export async function uploadPaymentSlipForSession(input: {
     mime_type: mimeType,
     note: encodedNote || null,
     status: initialStatus,
-    reviewed_at: qrCheck.autoVerified ? now : null,
+    reviewed_at: autoCheck.autoVerified ? now : null,
   };
 
   let insertRes = await supabase
     .from('payment_slips')
     .insert({
       ...baseInsert,
-      qr_ref: qrCheck.verification.transRef ?? null,
-      sending_bank_code: qrCheck.verification.sendingBankCode ?? null,
-      sending_bank_name: qrCheck.verification.sendingBankName ?? null,
+      qr_ref: autoCheck.verification.transRef ?? null,
+      sending_bank_code: autoCheck.verification.sendingBankCode ?? null,
+      sending_bank_name: autoCheck.verification.sendingBankName ?? null,
       qr_payload: effectiveQrPayload || null,
-      verification_mode: qrCheck.verification.mode,
+      verification_mode: autoCheck.verification.mode,
     })
     .select('id')
     .single();
@@ -503,26 +676,32 @@ export async function uploadPaymentSlipForSession(input: {
     }
   }
 
-  const updatedBill = await updatePersonPaidInBill(
-    bill,
-    person.id,
-    true,
-    qrCheck.autoVerified ? 'verified' : 'paid_by_slip'
-  );
+  const updatedBill = autoCheck.markPaid
+    ? await updatePersonPaidInBill(
+        bill,
+        person.id,
+        true,
+        autoCheck.autoVerified ? 'verified' : 'paid_by_slip'
+      )
+    : bill;
 
   const ownerName = extractBillOwnerName(bill);
   let ownerNotified = false;
   if (ownerName) {
-    const qrDetail = qrCheck.autoVerified
-      ? ` • ตรวจ QR อ้างอิง ${qrCheck.verification.transRef} (${qrCheck.verification.sendingBankName}) อัตโนมัติแล้ว`
-      : ' (อัปเดตจ่ายแล้วอัตโนมัติ)';
+    const detailText = autoCheck.autoVerified
+      ? ` • ${autoCheck.verification.message || 'ตรวจสลิปอัตโนมัติผ่านแล้ว'}`
+      : autoCheck.verification.amountMatched === false
+        ? ` • ${autoCheck.verification.message || 'ยอดไม่ตรงกับบิล รอตรวจสอบ'}`
+        : ' (รอเจ้าของบิลตรวจสอบ)';
     await dispatchNotificationToMember({
       recipientDisplayName: ownerName,
       senderName: session.displayName,
       billId,
       type: 'slip_uploaded',
-      title: `ได้รับสลิปโอนเงินจาก ${person.name}`,
-      body: `${person.name} แนบหลักฐานการโอนยอด ฿${amount.toLocaleString()} ในบิล "${bill.name}"${qrDetail}`,
+      title: autoCheck.autoVerified
+        ? `ได้รับสลิปยืนยันอัตโนมัติจาก ${person.name}`
+        : `ได้รับสลิปรอตรวจสอบจาก ${person.name}`,
+      body: `${person.name} แนบหลักฐานการโอนยอด ฿${amount.toLocaleString()} ในบิล "${bill.name}"${detailText}`,
       url: `/bill/${billId}`,
     }).catch((err) => console.error('[slip notify owner]', err));
     ownerNotified = true;
@@ -612,6 +791,114 @@ export async function getSlipImageForSession(
   return { status: 200, buffer, mimeType: slip.mimeType };
 }
 
+export async function reverifyExistingSlipAutomaticallyForSession(input: {
+  session: Session;
+  billId: string;
+  slipId: string;
+}): Promise<
+  | { status: 200; slip: PaymentSlipRecord; bill: BillState }
+  | { status: 400 | 403 | 404 | 409; error: string }
+> {
+  const { session, billId, slipId } = input;
+  const billRes = await getBillDetailForSession(session, billId);
+  if (billRes.status !== 200) {
+    return { status: billRes.status, error: billRes.error };
+  }
+
+  const slip = await findSlipById(slipId);
+  if (!slip || slip.billId !== billId) {
+    return { status: 404, error: 'ไม่พบสลิปในบิลนี้' };
+  }
+
+  const allowed =
+    canReviewPaymentSlip(session, billRes.bill) ||
+    canUploadPaymentSlip(session, billRes.bill, slip.personName);
+  if (!allowed) {
+    return { status: 403, error: 'คุณไม่มีสิทธิ์ตรวจสลิปนี้' };
+  }
+
+  const buffer = await readSlipBinary(slip.storagePath);
+  if (!buffer) {
+    return { status: 404, error: 'ไม่พบไฟล์ภาพสลิปสำหรับตรวจสอบอัตโนมัติ' };
+  }
+
+  const autoCheck = await verifySlipAutomatically({
+    buffer,
+    mimeType: slip.mimeType,
+    expectedAmount: slip.amount,
+    expectedPromptPay: billRes.bill.promptPayNumber,
+    excludeSlipId: slipId,
+  });
+
+  if (!autoCheck.ok) {
+    return { status: autoCheck.status, error: autoCheck.error };
+  }
+
+  const now = new Date().toISOString();
+  const nextStatus: SlipStatus = autoCheck.autoVerified ? 'verified' : 'submitted';
+  const encodedNote = serializeSlipNote(slip.note, autoCheck.verification);
+  const supabase = getServerSupabase();
+
+  let updateRes = await supabase
+    .from('payment_slips')
+    .update({
+      status: nextStatus,
+      reviewed_at: autoCheck.autoVerified ? now : null,
+      note: encodedNote || null,
+      qr_ref: autoCheck.verification.transRef ?? null,
+      sending_bank_code: autoCheck.verification.sendingBankCode ?? null,
+      sending_bank_name: autoCheck.verification.sendingBankName ?? null,
+      qr_payload: autoCheck.effectiveQrPayload || null,
+      verification_mode: autoCheck.verification.mode,
+    })
+    .eq('id', slipId);
+
+  if (updateRes.error && isMissingColumnError(updateRes.error)) {
+    updateRes = await supabase
+      .from('payment_slips')
+      .update({
+        status: nextStatus,
+        reviewed_at: autoCheck.autoVerified ? now : null,
+        note: encodedNote || null,
+      })
+      .eq('id', slipId);
+  }
+
+  if (updateRes.error) {
+    if (isMissingTableOrBucket(updateRes.error)) {
+      const local = await readLocalSlips();
+      const next = local.map((item) =>
+        item.id === slipId
+          ? {
+              ...item,
+              status: nextStatus,
+              reviewedAt: autoCheck.autoVerified ? now : null,
+              qrVerification: autoCheck.verification,
+            }
+          : item
+      );
+      await writeLocalSlips(next);
+    } else {
+      throw new Error(formatSupabaseError(updateRes.error, 'ไม่สามารถบันทึกผลการตรวจสลิปได้'));
+    }
+  }
+
+  const updatedBill = autoCheck.markPaid
+    ? await updatePersonPaidInBill(billRes.bill, slip.personLegacyId, true, 'verified')
+    : billRes.bill;
+
+  return {
+    status: 200,
+    slip: toPublicRecord({
+      ...slip,
+      status: nextStatus,
+      reviewedAt: autoCheck.autoVerified ? now : null,
+      qrVerification: autoCheck.verification,
+    }),
+    bill: updatedBill,
+  };
+}
+
 export async function verifyExistingSlipByQrForSession(input: {
   session: Session;
   billId: string;
@@ -647,7 +934,10 @@ export async function verifyExistingSlipByQrForSession(input: {
     };
   }
 
-  const qrCheck = await verifyQrPayloadForBill({
+  const buffer = await readSlipBinary(slip.storagePath);
+  const qrCheck = await verifySlipAutomatically({
+    buffer,
+    mimeType: slip.mimeType,
     rawQrPayload: parsed.rawPayload,
     expectedAmount: slip.amount,
     expectedPromptPay: billRes.bill.promptPayNumber,
@@ -659,14 +949,15 @@ export async function verifyExistingSlipByQrForSession(input: {
   }
 
   const now = new Date().toISOString();
+  const nextStatus: SlipStatus = qrCheck.autoVerified ? 'verified' : 'submitted';
   const encodedNote = serializeSlipNote(slip.note, qrCheck.verification);
   const supabase = getServerSupabase();
 
   let updateRes = await supabase
     .from('payment_slips')
     .update({
-      status: 'verified',
-      reviewed_at: now,
+      status: nextStatus,
+      reviewed_at: qrCheck.autoVerified ? now : null,
       note: encodedNote || null,
       qr_ref: qrCheck.verification.transRef ?? null,
       sending_bank_code: qrCheck.verification.sendingBankCode ?? null,
@@ -679,7 +970,11 @@ export async function verifyExistingSlipByQrForSession(input: {
   if (updateRes.error && isMissingColumnError(updateRes.error)) {
     updateRes = await supabase
       .from('payment_slips')
-      .update({ status: 'verified', reviewed_at: now, note: encodedNote || null })
+      .update({
+        status: nextStatus,
+        reviewed_at: qrCheck.autoVerified ? now : null,
+        note: encodedNote || null,
+      })
       .eq('id', slipId);
   }
 
@@ -690,8 +985,8 @@ export async function verifyExistingSlipByQrForSession(input: {
         item.id === slipId
           ? {
               ...item,
-              status: 'verified' as SlipStatus,
-              reviewedAt: now,
+              status: nextStatus,
+              reviewedAt: qrCheck.autoVerified ? now : null,
               qrVerification: qrCheck.verification,
             }
           : item
@@ -702,19 +997,16 @@ export async function verifyExistingSlipByQrForSession(input: {
     }
   }
 
-  const updatedBill = await updatePersonPaidInBill(
-    billRes.bill,
-    slip.personLegacyId,
-    true,
-    'verified'
-  );
+  const updatedBill = qrCheck.markPaid
+    ? await updatePersonPaidInBill(billRes.bill, slip.personLegacyId, true, 'verified')
+    : billRes.bill;
 
   return {
     status: 200,
     slip: toPublicRecord({
       ...slip,
-      status: 'verified',
-      reviewedAt: now,
+      status: nextStatus,
+      reviewedAt: qrCheck.autoVerified ? now : null,
       qrVerification: qrCheck.verification,
     }),
     bill: updatedBill,

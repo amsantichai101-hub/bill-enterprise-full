@@ -1,18 +1,17 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
-import { AlertCircle, CheckCircle2, QrCode, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import { PaymentSlipRecord } from '@/lib/types';
 import { fmt } from '@/lib/utils';
 
 interface SlipViewerModalProps {
   slip: PaymentSlipRecord | null;
   canReview: boolean;
-  canVerifyQr?: boolean;
+  canAutoVerify?: boolean;
   busy: boolean;
   onClose: () => void;
   onReview: (slip: PaymentSlipRecord, decision: 'verified' | 'rejected') => Promise<void>;
-  onVerifyQr?: (slip: PaymentSlipRecord, qrPayload: string) => Promise<void>;
+  onAutoVerify?: (slip: PaymentSlipRecord) => Promise<void>;
 }
 
 const SLIP_STATUS_LABEL: Record<PaymentSlipRecord['status'], string> = {
@@ -21,26 +20,33 @@ const SLIP_STATUS_LABEL: Record<PaymentSlipRecord['status'], string> = {
   rejected: 'ถูกย้อนสถานะ (ค้างจ่าย)',
 };
 
+function getVerificationHeadline(qr: NonNullable<PaymentSlipRecord['qrVerification']>): string {
+  switch (qr.mode) {
+    case 'api':
+      return 'ตรวจสลิปอัตโนมัติผ่าน API ธนาคารแล้ว';
+    case 'qr_ocr':
+      return 'ตรวจสลิปอัตโนมัติผ่านครบ (อ่านยอดตรง · QR อ้างอิงถูกต้อง · ไม่ซ้ำ)';
+    case 'ocr':
+      return 'อ่านข้อมูลจากสลิปอัตโนมัติผ่าน (ยอดโอนตรงกับบิล · ไม่ซ้ำ)';
+    case 'qr_ref':
+      return 'ตรวจเลขอ้างอิง QR อัตโนมัติแล้ว (CRC ถูกต้อง · ไม่ซ้ำ)';
+    default:
+      return qr.message || 'รอเจ้าของบิลตรวจสอบ';
+  }
+}
+
 export default function SlipViewerModal({
   slip,
   canReview,
-  canVerifyQr = false,
+  canAutoVerify = false,
   busy,
   onClose,
   onReview,
-  onVerifyQr,
+  onAutoVerify,
 }: SlipViewerModalProps) {
-  const [manualQr, setManualQr] = useState('');
   if (!slip) return null;
 
   const qr = slip.qrVerification;
-
-  const handleManualQrSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!onVerifyQr || !manualQr.trim()) return;
-    await onVerifyQr(slip, manualQr.trim());
-    setManualQr('');
-  };
 
   return (
     <div className="modal-backdrop no-print" role="dialog" aria-modal="true" onClick={onClose}>
@@ -49,7 +55,7 @@ export default function SlipViewerModal({
           <div>
             <h3>หลักฐานการโอนเงิน • {slip.personName}</h3>
             <p className="muted" style={{ margin: '2px 0 0', fontSize: 13 }}>
-              ยอด {fmt(slip.amount)} • แนบเมื่อ{' '}
+              ยอดที่ต้องชำระ {fmt(slip.amount)} • แนบเมื่อ{' '}
               {new Date(slip.createdAt).toLocaleString('th-TH', {
                 dateStyle: 'medium',
                 timeStyle: 'short',
@@ -72,13 +78,20 @@ export default function SlipViewerModal({
           <div className="slip-qr-box slip-qr-verified">
             <div className="slip-qr-head">
               <ShieldCheck size={16} />
-              <strong>
-                {qr.mode === 'api'
-                  ? 'ตรวจสลิปอัตโนมัติผ่าน API ธนาคารแล้ว'
-                  : 'ตรวจเลขอ้างอิง QR อัตโนมัติแล้ว (CRC ถูกต้อง · ไม่ซ้ำ)'}
-              </strong>
+              <strong>{getVerificationHeadline(qr)}</strong>
             </div>
             <div className="slip-qr-meta">
+              {typeof qr.verifiedAmount === 'number' && (
+                <span>
+                  ยอดที่อ่านได้: <strong>{fmt(qr.verifiedAmount)}</strong>
+                  {qr.amountMatched === true ? ' (ตรงกับยอดบิล)' : ''}
+                </span>
+              )}
+              {qr.receiverMatched === true && (
+                <span>
+                  ผู้รับเงิน: <strong>ตรงเลขพร้อมเพย์ของบิล</strong>
+                </span>
+              )}
               {qr.sendingBankName && (
                 <span>
                   ธนาคารต้นทาง: <strong>{qr.sendingBankName}</strong>
@@ -89,37 +102,46 @@ export default function SlipViewerModal({
                   เลขอ้างอิง QR: <code>{qr.transRef}</code>
                 </span>
               )}
-              {typeof qr.verifiedAmount === 'number' && (
-                <span>
-                  ยอดยืนยัน: <strong>{fmt(qr.verifiedAmount)}</strong>
-                </span>
-              )}
             </div>
           </div>
         ) : (
           <div className="slip-qr-box slip-qr-unverified">
             <div className="slip-qr-head">
               <AlertCircle size={15} />
-              <strong>{qr?.message || 'ยังไม่ได้ยืนยันด้วยเลขอ้างอิง QR'}</strong>
+              <strong>{qr?.message || 'ยังไม่ได้ยืนยันอัตโนมัติ (รอเจ้าของบิลตรวจสอบ)'}</strong>
             </div>
-            {(canReview || canVerifyQr) && onVerifyQr && slip.status !== 'rejected' && (
-              <form onSubmit={handleManualQrSubmit} className="slip-qr-manual-form">
-                <input
-                  type="text"
-                  value={manualQr}
-                  onChange={(e) => setManualQr(e.target.value)}
-                  placeholder="วางข้อความ QR อ้างอิงจากสลิป (00410006000001...)"
-                  aria-label="ข้อความ QR อ้างอิงจากสลิป"
-                />
+            {(typeof qr?.verifiedAmount === 'number' || qr?.sendingBankName || qr?.transRef) && (
+              <div className="slip-qr-meta">
+                {typeof qr?.verifiedAmount === 'number' && (
+                  <span>
+                    ยอดที่อ่านจากภาพ: <strong>{fmt(qr.verifiedAmount)}</strong> (ยอดบิล{' '}
+                    <strong>{fmt(slip.amount)}</strong>)
+                  </span>
+                )}
+                {qr?.sendingBankName && (
+                  <span>
+                    ธนาคารต้นทาง: <strong>{qr.sendingBankName}</strong>
+                  </span>
+                )}
+                {qr?.transRef && (
+                  <span>
+                    เลขอ้างอิง QR: <code>{qr.transRef}</code>
+                  </span>
+                )}
+              </div>
+            )}
+            {(canReview || canAutoVerify) && onAutoVerify && slip.status !== 'rejected' && (
+              <div style={{ marginTop: 8 }}>
                 <button
-                  type="submit"
-                  className="btn primary btn-xs"
-                  disabled={busy || !manualQr.trim()}
+                  type="button"
+                  className="btn secondary btn-xs"
+                  disabled={busy}
+                  onClick={() => onAutoVerify(slip)}
                 >
-                  <QrCode size={13} />
-                  <span>ตรวจ QR</span>
+                  <RefreshCw size={13} />
+                  <span>{busy ? 'กำลังอ่านสลิปอัตโนมัติ...' : 'ตรวจสลิปอัตโนมัติอีกครั้ง'}</span>
                 </button>
-              </form>
+              </div>
             )}
           </div>
         )}

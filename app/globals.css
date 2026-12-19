@@ -3032,6 +3032,16 @@ input[type='checkbox']:focus-visible {
   box-shadow: 0 4px 12px rgba(0, 113, 227, 0.14);
 }
 
+.role-badge.role-admin.role-badge-btn {
+  border-color: rgba(79, 70, 229, 0.28);
+}
+
+.role-badge.role-admin.role-badge-btn:hover,
+.role-badge.role-admin.role-badge-btn.active {
+  background: linear-gradient(135deg, rgba(88, 86, 214, 0.24), rgba(124, 58, 237, 0.2));
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.18);
+}
+
 .role-badge-edit-icon {
   opacity: 0.72;
   margin-left: 1px;

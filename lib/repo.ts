@@ -290,6 +290,19 @@ export async function uploadPaymentSlip(
   return payload as { slip: PaymentSlipRecord; bill: BillState; ownerNotified: boolean };
 }
 
+export async function reverifyPaymentSlipAuto(
+  billId: string,
+  slipId: string
+): Promise<{ slip: PaymentSlipRecord; bill: BillState }> {
+  return requestJson(
+    `/api/bills/${encodeURIComponent(billId)}/slips/${encodeURIComponent(slipId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'auto_verify' }),
+    }
+  );
+}
+
 export async function verifyPaymentSlipByQr(
   billId: string,
   slipId: string,

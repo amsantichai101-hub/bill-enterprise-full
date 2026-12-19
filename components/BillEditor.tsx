@@ -46,12 +46,15 @@ import {
   deleteBill,
   getMemberDirectory,
   notifyBillMembers,
+  reverifyPaymentSlipAuto,
   reviewPaymentSlip,
   saveBill,
   uploadPaymentSlip,
-  verifyPaymentSlipByQr,
 } from '@/lib/repo';
-import { extractSlipQrFromImageFile } from '@/lib/slip-qr-client';
+import {
+  extractSlipQrFromImageFile,
+  normalizeSlipImageForUpload,
+} from '@/lib/slip-qr-client';
 import {
   BillState,
   BillStatus,
@@ -348,8 +351,9 @@ export default function BillEditor({
     setMessage('');
     setUploadingPersonId(personId);
     try {
-      const qrPayload = await extractSlipQrFromImageFile(file);
-      const res = await uploadPaymentSlip(state.id, personId, file, {
+      const normalizedFile = await normalizeSlipImageForUpload(file);
+      const qrPayload = await extractSlipQrFromImageFile(normalizedFile);
+      const res = await uploadPaymentSlip(state.id, personId, normalizedFile, {
         qrPayload: qrPayload || undefined,
       });
       setSlips((prev) => [res.slip, ...prev]);
@@ -359,11 +363,16 @@ export default function BillEditor({
         res.bill.status === 'paid' ? ' • ทุกคนจ่ายครบแล้ว อัปเดตบิลเป็น "เก็บเงินเรียบร้อยแล้ว"' : '';
       if (qr?.verified) {
         setMessage(
-          `ตรวจสลิปอัตโนมัติด้วย QR อ้างอิงสำเร็จ (${qr.sendingBankName || 'ธนาคาร'} • ${qr.transRef}) ยืนยันยอดของ ${res.slip.personName} แล้ว${statusSuffix}`
+          `${qr.message || 'ตรวจสลิปอัตโนมัติผ่านแล้ว'} • ยืนยันยอดของ ${res.slip.personName} แล้ว${statusSuffix}`
+        );
+      } else if (qr?.amountMatched === false) {
+        setErrorMsg(
+          qr.message ||
+            `อัปโหลดสลิปของ ${res.slip.personName} แล้ว แต่ยอดในสลิปไม่ตรงกับยอดบิล รอเจ้าของบิลตรวจสอบ`
         );
       } else {
         setMessage(
-          `อัปโหลดสลิปของ ${res.slip.personName} สำเร็จ (ไม่พบ QR อ้างอิงในภาพ รอเจ้าของบิลตรวจสอบ)${statusSuffix}`
+          `อัปโหลดสลิปของ ${res.slip.personName} สำเร็จ (${qr?.message || 'รอเจ้าของบิลตรวจสอบ'})${statusSuffix}`
         );
       }
       router.refresh();
@@ -401,22 +410,24 @@ export default function BillEditor({
     }
   };
 
-  const handleVerifySlipQr = async (slip: PaymentSlipRecord, qrPayload: string) => {
+  const handleAutoVerifySlip = async (slip: PaymentSlipRecord) => {
     if (!state.id) return;
     setReviewingSlip(true);
     setErrorMsg('');
     try {
-      const res = await verifyPaymentSlipByQr(state.id, slip.id, qrPayload);
+      const res = await reverifyPaymentSlipAuto(state.id, slip.id);
       setSlips((prev) => prev.map((s) => (s.id === res.slip.id ? res.slip : s)));
       setState((prev) => ({ ...prev, ...res.bill, id: state.id }));
       setActiveSlip(res.slip);
       const qr = res.slip.qrVerification;
-      setMessage(
-        `ตรวจสลิปด้วย QR อ้างอิง ${qr?.transRef || ''} (${qr?.sendingBankName || 'ธนาคาร'}) สำเร็จแล้ว`
-      );
+      if (qr?.verified) {
+        setMessage(qr.message || 'ตรวจสลิปอัตโนมัติผ่านเรียบร้อยแล้ว');
+      } else {
+        setErrorMsg(qr?.message || 'ยังไม่สามารถยืนยันสลิปอัตโนมัติได้ รอเจ้าของบิลตรวจสอบ');
+      }
       router.refresh();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'ตรวจสอบ QR อ้างอิงไม่สำเร็จ');
+      setErrorMsg(err instanceof Error ? err.message : 'ตรวจสอบสลิปอัตโนมัติไม่สำเร็จ');
     } finally {
       setReviewingSlip(false);
     }
@@ -1767,7 +1778,7 @@ export default function BillEditor({
         <SlipViewerModal
           slip={activeSlip}
           canReview={canReviewSlips}
-          canVerifyQr={Boolean(
+          canAutoVerify={Boolean(
             activeSlip &&
               currentUserName &&
               normalizeMemberName(activeSlip.personName) === normalizeMemberName(currentUserName)
@@ -1775,7 +1786,7 @@ export default function BillEditor({
           busy={reviewingSlip}
           onClose={() => setActiveSlip(null)}
           onReview={handleReviewSlip}
-          onVerifyQr={handleVerifySlipQr}
+          onAutoVerify={handleAutoVerifySlip}
         />
 
         <RollForwardModal

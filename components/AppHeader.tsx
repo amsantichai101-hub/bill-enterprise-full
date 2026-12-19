@@ -279,12 +279,25 @@ export default function AppHeader({ session }: { session: Session | null }) {
                     </span>
                     <Pencil size={11} className="role-badge-edit-icon" aria-hidden="true" />
                   </button>
+                ) : session.role === 'admin' ? (
+                  <Link
+                    href="/admin/members"
+                    className={`role-badge role-admin role-badge-btn ${
+                      pathname === '/admin/members' || pathname.startsWith('/admin/members/')
+                        ? 'active'
+                        : ''
+                    }`}
+                    title="จัดการสมาชิก, PIN และพร้อมเพย์"
+                    aria-label="จัดการสมาชิก"
+                  >
+                    <ShieldCheck size={14} />
+                    <span className="role-badge-text">แอดมิน · สมาชิก</span>
+                    <Users size={12} className="role-badge-edit-icon" aria-hidden="true" />
+                  </Link>
                 ) : (
                   <span className={`role-badge role-${session.role}`}>
-                    {session.role === 'admin' ? <ShieldCheck size={14} /> : <User size={14} />}
-                    <span className="role-badge-text">
-                      {session.role === 'admin' ? 'แอดมิน' : session.displayName}
-                    </span>
+                    <User size={14} />
+                    <span className="role-badge-text">{session.displayName}</span>
                   </span>
                 )}
 
@@ -420,11 +433,13 @@ export default function AppHeader({ session }: { session: Session | null }) {
 
       {session && (
         <nav className="mobile-tabbar no-print" aria-label="เมนูมือถือ">
-          <Link href="/" className={`mobile-tab ${pathname === '/' ? 'active' : ''}`}>
-            <Home size={20} />
-            <span>หน้าแรก</span>
-          </Link>
-          {navItems.slice(0, 4).map((item) => {
+          {session.role !== 'admin' && (
+            <Link href="/" className={`mobile-tab ${pathname === '/' ? 'active' : ''}`}>
+              <Home size={20} />
+              <span>หน้าแรก</span>
+            </Link>
+          )}
+          {(session.role === 'admin' ? navItems : navItems.slice(0, 4)).map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (

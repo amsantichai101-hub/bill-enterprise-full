@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from '@/lib/server/session';
 import {
+  reverifyExistingSlipAutomaticallyForSession,
   reviewSlipForSession,
   verifyExistingSlipByQrForSession,
 } from '@/lib/server/slips-store';
@@ -20,6 +21,26 @@ export async function PATCH(
     body = (await request.json()) as { decision?: string; action?: string; qrPayload?: string };
   } catch {
     return NextResponse.json({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
+
+  if (body.action === 'auto_verify') {
+    try {
+      const res = await reverifyExistingSlipAutomaticallyForSession({
+        session,
+        billId: id,
+        slipId,
+      });
+      if (res.status !== 200) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({ slip: res.slip, bill: res.bill });
+    } catch (err) {
+      console.error('[bills/:id/slips/:slipId/PATCH auto_verify]', err);
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'ไม่สามารถตรวจสอบสลิปอัตโนมัติได้' },
+        { status: 500 }
+      );
+    }
   }
 
   if (body.action === 'verify_qr') {
